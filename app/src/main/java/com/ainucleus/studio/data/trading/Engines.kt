@@ -80,7 +80,8 @@ class BacktestEngine(
         symbol: String,
         config: BacktestConfig = BacktestConfig(),
         onProgress: (Int, Int, Portfolio) -> Unit = { _, _, _ -> },
-        onTrade: (Trade) -> Unit = {}
+        onTrade: (Trade) -> Unit = {},
+        onEvent: (BacktestEvent) -> Unit = {}
     ): BacktestResult {
         val result = simulator.run(
             candlesByTimeframe = candlesByTimeframe,
@@ -94,9 +95,13 @@ class BacktestEngine(
                 feedbackLoop.analyzeTrade(trade, gateway, modelId, InferencePriority.BACKTEST).lesson
             },
             onProgress = onProgress,
-            onTrade = onTrade
+            onTrade = onTrade,
+            // نُمرّر كل الأحداث عدا Completed لأن نسخة المحرك تحمل مقارنة الأداء النهائية.
+            onEvent = { ev -> if (ev !is BacktestEvent.Completed) onEvent(ev) }
         )
-        return result.copy(comparison = feedbackLoop.comparePerformance(result.trades))
+        val finalResult = result.copy(comparison = feedbackLoop.comparePerformance(result.trades))
+        onEvent(BacktestEvent.Completed(finalResult))
+        return finalResult
     }
 
     companion object { private const val TAG = "BacktestEngine" }
@@ -123,6 +128,19 @@ class TradingRepository(private val app: AIApplication, private val gateway: Inf
     val backtestPortfolio: StateFlow<Portfolio> = _backtestPortfolio
     private val _backtestTrades = MutableStateFlow<List<Trade>>(emptyList())
     val backtestTrades: StateFlow<List<Trade>> = _backtestTrades
+
+    // ===== الباكتيست الحي وإعادة التشغيل (أحداث + إطار عرض للشارت) =====
+    private val replayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val replay = BacktestReplayController(replayScope)
+    val backtestFrame: StateFlow<BacktestFrame> = replay.state
+
+    /** سجل أحداث آخر باكتيست — مصدر إعادة التشغيل والاختبار. */
+    fun backtestEvents(): List<BacktestEvent> = replay.recordedEvents()
+    fun startBacktestReplay(speed: Float): Boolean = replay.startReplay(speed)
+    fun pauseBacktestReplay() = replay.pause()
+    fun resumeBacktestReplay(speed: Float): Boolean = replay.resume(speed)
+    fun seekBacktestEnd() = replay.seekToEnd()
+    fun setBacktestReplaySpeed(speed: Float): Float = replay.setSpeed(speed)
 
     private val _autoStatus = MutableStateFlow("")
     val autoTradeStatus: StateFlow<String> = _autoStatus
@@ -428,6 +446,7 @@ class TradingRepository(private val app: AIApplication, private val gateway: Inf
         _backtestResult.value = null
         _backtestPortfolio.value = Portfolio.empty()
         _backtestTrades.value = emptyList()
+        replay.reset()
     }
 
     suspend fun startBacktest(
@@ -448,7 +467,8 @@ class TradingRepository(private val app: AIApplication, private val gateway: Inf
                 _backtestPortfolio.value = p
                 onProgress(cur, total, p)
             },
-            onTrade = { t -> upsertBacktestTrade(t) }
+            onTrade = { t -> upsertBacktestTrade(t) },
+            onEvent = { ev -> replay.record(ev) }
         )
         _backtestProgress.value = 1f
         _backtestResult.value = result

@@ -11,13 +11,14 @@ import androidx.navigation.NavHostController
 import com.ainucleus.studio.data.settings.AnswerRules
 import com.ainucleus.studio.data.settings.SpecializationProfile
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import kotlinx.coroutines.launch
 
 @Composable
 fun SpecializationScreen(vm: AppViewModel, nav: NavHostController) {
     val active by vm.activeModel.collectAsState(); val profile by vm.specialization.collectAsState()
-    val scope = rememberCoroutineScope(); val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(profile?.modelName ?: active?.name ?: "") }
     var domain by remember { mutableStateOf(profile?.domain ?: "عام") }
     var subs by remember { mutableStateOf(profile?.subSpecializations?.joinToString("، ") ?: "") }
@@ -27,7 +28,7 @@ fun SpecializationScreen(vm: AppViewModel, nav: NavHostController) {
     var verify by remember { mutableStateOf(profile?.answerRules?.verifyAnswers ?: true) }
     var specialized by remember { mutableStateOf(profile?.answerRules?.specializedResponses ?: true) }
     LaunchedEffect(active) { if (active != null && profile == null) vm.loadSpecialization(active!!) }
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "ملف تعريف التخصص") {
             if (active == null) Text("فعّل نموذجاً أولاً.", color = MaterialTheme.colorScheme.error)
             else { OutlinedTextField(name, { name = it }, label = { Text("اسم النموذج") }, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(4.dp)); OutlinedTextField(domain, { domain = it }, label = { Text("التخصص الرئيسي") }, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(4.dp)); OutlinedTextField(subs, { subs = it }, label = { Text("التخصصات الفرعية") }, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(4.dp)); OutlinedTextField(language, { language = it }, label = { Text("لغة الإجابة") }, modifier = Modifier.fillMaxWidth()) }

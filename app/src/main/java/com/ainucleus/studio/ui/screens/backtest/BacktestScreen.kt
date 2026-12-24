@@ -3,51 +3,58 @@ package com.ainucleus.studio.ui.screens.backtest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.ainucleus.studio.core.jobs.JobKind
+import com.ainucleus.studio.core.jobs.JobState
 import com.ainucleus.studio.core.jobs.JobStatus
+import com.ainucleus.studio.data.trading.BacktestReplayController
 import com.ainucleus.studio.data.trading.Candle
 import com.ainucleus.studio.data.trading.CsvReader
 import com.ainucleus.studio.data.trading.Timeframe
+import com.ainucleus.studio.data.trading.TradeDirection
+import com.ainucleus.studio.data.trading.TradeStatus
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
+import com.ainucleus.studio.ui.components.TradingChart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Composable
 fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
     val active by vm.activeModel.collectAsState()
     val jobs by vm.jobs.collectAsState()
-    val repoProgress by vm.backtestProgress.collectAsState()
     val result by vm.backtestResult.collectAsState()
-    val trades by vm.backtestTrades.collectAsState()
-    val livePortfolio by vm.backtestPortfolio.collectAsState()
+    val legacyTrades by vm.backtestTrades.collectAsState()
+    val frame by vm.backtestFrame.collectAsState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val reader = remember { CsvReader() }
-    val scroll = rememberScrollState()
+    var replaySpeed by remember { mutableStateOf(4f) }
 
     // الحالة كلها مشتقة من JobManager — لا يوجد علم running محلي.
     val backtestJobs = remember(jobs) {
         jobs.values.filter { it.kind == JobKind.BACKTEST }
-            .sortedWith(compareByDescending<com.ainucleus.studio.core.jobs.JobState> { it.createdAt }.thenByDescending { it.id })
+            .sortedWith(compareByDescending<JobState> { it.createdAt }.thenByDescending { it.id })
     }
     val activeBacktestJob = backtestJobs.firstOrNull { it.isActive }
     val latestBacktestJob = activeBacktestJob ?: backtestJobs.firstOrNull()
     val running = activeBacktestJob != null
-    val progress = if (running) (activeBacktestJob?.progress ?: 0f) else repoProgress
+    val progress = if (running) (activeBacktestJob?.progress ?: frame.progress) else frame.progress
 
     // الشموع المحلَّلة تبقى في الذاكرة لعرض الحالة والإحصاءات دون إعادة قراءة الملف عند التشغيل
     val candlesByTf = remember { mutableStateMapOf<Timeframe, List<Candle>>() }
@@ -82,7 +89,27 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    // ===== اشتقاق ما يُعرض على الشارت =====
+    // قبل أي تشغيل: معاينة الشموع المرفوعة. أثناء البث/الإعادة: إطار الباكتيست (أحداث).
+    val hasBacktestFrame = frame.eventCount > 0 || frame.finished || frame.result != null
+    val previewTf = Timeframe.values().firstOrNull { (candlesByTf[it]?.size ?: 0) > 0 }
+    val previewCandles = previewTf?.let { candlesByTf[it] } ?: emptyList()
+    val previewKey = remember(previewTf, previewCandles) {
+        "preview:${previewTf?.name}:${previewCandles.size}:${previewCandles.firstOrNull()?.time}:${previewCandles.lastOrNull()?.time}"
+    }
+    val chartCandles = if (hasBacktestFrame) frame.candles else previewCandles
+    val chartTrades = if (hasBacktestFrame) frame.trades else emptyList()
+    val chartTfLabel = when {
+        hasBacktestFrame -> frame.timeframe?.label ?: previewTf?.label ?: Timeframe.M5.label
+        else -> previewTf?.label ?: Timeframe.M5.label
+    }
+    val chartResetKey = if (hasBacktestFrame) "run:${frame.runId}" else previewKey
+    val symbol = vm.tradingRepo.symbol
+    val ledger = if (hasBacktestFrame) frame.trades else legacyTrades
+    val shownResult = frame.result ?: result
+    val fmt = { v: Float -> String.format(Locale.US, "%.2f", v) }
+
+    ScreenScroll {
         SectionCard(title = "رفع ملفات CSV (4 فريمات)") {
             if (active == null) Text("فعّل نموذجاً أولاً.", color = MaterialTheme.colorScheme.error)
             else {
@@ -118,7 +145,106 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
+
+        // ===== الشارت الحي + إعادة التشغيل =====
+        SectionCard(title = "الشارت الحي للباكتيست") {
+            val statusText: String
+            val statusColor: androidx.compose.ui.graphics.Color
+            when {
+                running -> {
+                    statusText = "🔴 بث مباشر — ${activeBacktestJob?.message?.takeIf { it.isNotBlank() } ?: "جارٍ التحليل…"} (${(progress.coerceIn(0f, 1f) * 100).toInt()}%)"
+                    statusColor = MaterialTheme.colorScheme.error
+                }
+                frame.replaying -> {
+                    statusText = "▶ إعادة تشغيل ${frame.speed.toInt()}× — حدث ${frame.eventIndex}/${frame.eventCount} (${(frame.progress * 100).toInt()}%)"
+                    statusColor = MaterialTheme.colorScheme.primary
+                }
+                frame.pausedMidReplay -> {
+                    statusText = "⏸ متوقف مؤقتًا — حدث ${frame.eventIndex}/${frame.eventCount} (${(frame.progress * 100).toInt()}%)"
+                    statusColor = MaterialTheme.colorScheme.tertiary
+                }
+                hasBacktestFrame && frame.result != null -> {
+                    statusText = "✓ اكتمل الباكتيست — ${frame.current}/${frame.total} شمعة، ${frame.eventCount} حدثًا"
+                    statusColor = MaterialTheme.colorScheme.primary
+                }
+                previewCandles.isNotEmpty() -> {
+                    statusText = "معاينة بيانات ${previewTf?.label} (${previewCandles.size} شمعة) — ارفع بقية الفريمات ثم ابدأ الباكتيست"
+                    statusColor = MaterialTheme.colorScheme.outline
+                }
+                else -> {
+                    statusText = "ارفع ملفات CSV أو ابدأ الباكتيست لعرض الحركة الحية."
+                    statusColor = MaterialTheme.colorScheme.outline
+                }
+            }
+            Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+
+            TradingChart(
+                candles = chartCandles,
+                symbol = symbol,
+                timeframeLabel = chartTfLabel,
+                trades = chartTrades,
+                resetKey = chartResetKey,
+                modifier = Modifier.fillMaxWidth().height(300.dp).clip(MaterialTheme.shapes.medium)
+            )
+
+            if (hasBacktestFrame) {
+                Spacer(Modifier.height(6.dp))
+                val p = frame.portfolio
+                val closed = frame.trades.count { it.status == TradeStatus.CLOSED }
+                val open = frame.trades.lastOrNull { it.status == TradeStatus.OPEN }
+                Text(
+                    "الرصيد ${fmt(p.balance)} | حقوق الملكية ${fmt(p.equity)} | دفتر الصفقات: $closed مغلقة" +
+                        (open?.let { " | مفتوحة: ${if (it.direction == TradeDirection.LONG) "شراء" else "بيع"} @ ${fmt(it.entryPrice)}" } ?: "") +
+                        " | إجمالي PnL ${fmt(p.totalPnl)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                val canReplay = frame.canReplay && !running
+                when {
+                    frame.replaying -> {
+                        OutlinedButton(onClick = { vm.pauseBacktestReplay() }) { Text("إيقاف مؤقت") }
+                    }
+                    frame.pausedMidReplay -> {
+                        Button(onClick = { vm.resumeBacktestReplay(replaySpeed) }) { Text("متابعة") }
+                        Spacer(Modifier.width(6.dp))
+                        OutlinedButton(onClick = { vm.replayBacktest(replaySpeed) }) { Text("من البداية") }
+                    }
+                    else -> {
+                        Button(onClick = {
+                            vm.setBacktestReplaySpeed(replaySpeed)
+                            vm.replayBacktest(replaySpeed)
+                        }, enabled = canReplay) { Text("إعادة التشغيل على الشارت") }
+                    }
+                }
+                if (frame.replaying || frame.pausedMidReplay) {
+                    Spacer(Modifier.width(6.dp))
+                    OutlinedButton(onClick = { vm.seekBacktestEnd() }) { Text("النتيجة النهائية") }
+                }
+                Spacer(Modifier.width(8.dp))
+                BacktestReplayController.SPEEDS.forEach { s ->
+                    FilterChip(
+                        selected = replaySpeed == s,
+                        onClick = {
+                            replaySpeed = s
+                            if (canReplay && (frame.replaying || frame.pausedMidReplay)) vm.setBacktestReplaySpeed(s)
+                        },
+                        label = { Text("${s.toInt()}×") },
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+            }
+            if (running) {
+                Text("يمكن الإيقاف ثم إعادة التشغيل بعد الاكتمال.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
         SectionCard(title = "تشغيل الباكتيست") {
             val allUploaded = Timeframe.values().all { (candlesByTf[it]?.size ?: 0) > 0 }
             if (running) {
@@ -128,15 +254,6 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                     "${(progress.coerceIn(0f, 1f) * 100).toInt()}% — ${activeBacktestJob?.message?.takeIf { it.isNotBlank() } ?: "جارٍ التشغيل…"}",
                     style = MaterialTheme.typography.bodySmall
                 )
-                livePortfolio.let { p ->
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "الرصيد ${String.format("%.2f", p.balance)} | حقوق الملكية ${String.format("%.2f", p.equity)} | صفقات ${p.totalTrades}" +
-                            (p.openTrade?.let { " | مفتوحة: ${if (it.direction.name == "LONG") "شراء" else "بيع"} @ ${it.entryPrice}" } ?: ""),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
                 Spacer(Modifier.height(4.dp))
                 Button(onClick = { vm.stopBacktest() }) { Text("إيقاف") }
             } else {
@@ -144,12 +261,16 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                     onClick = {
                         val model = active ?: return@Button
                         if (allUploaded) {
-                            vm.startBacktest(candlesByTf.toMap(), model.id, "XAU/USD")
+                            vm.startBacktest(candlesByTf.toMap(), model.id, symbol)
                         }
                     },
                     enabled = allUploaded && active != null,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("ابدأ الباكتيست") }
+                if (!allUploaded && active != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("ارفع ملف CSV صالحًا لكل الفريمات الأربعة (${Timeframe.values().joinToString("، ") { it.label }}) لبدء الباكتيست.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                }
                 latestBacktestJob?.let { job ->
                     val msg = job.resultSummary ?: job.error ?: job.message
                     if (msg.isNotBlank()) {
@@ -164,36 +285,38 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                 }
             }
         }
-        result?.let { r ->
-            Spacer(Modifier.height(8.dp))
+
+        shownResult?.let { r ->
+            Spacer(Modifier.height(4.dp))
             SectionCard(title = "النتائج") {
                 StatRow("الصفقات", "${r.totalTrades}")
                 StatRow("الرابحة", "${r.winningTrades}")
                 StatRow("الخاسرة", "${r.losingTrades}")
                 StatRow("معدل الربح", "${(r.winRate * 100).toInt()}%")
-                StatRow("PnL", String.format("%.2f", r.totalPnl))
+                StatRow("PnL", fmt(r.totalPnl))
                 StatRow("أقصى تراجع", "${(r.maxDrawdown * 100).toInt()}%")
-                StatRow("الرصيد", String.format("%.2f", r.finalBalance))
-                if (r.profitFactor.isFinite()) StatRow("معامل الربح", String.format("%.2f", r.profitFactor))
+                StatRow("الرصيد", fmt(r.finalBalance))
+                if (r.profitFactor.isFinite()) StatRow("معامل الربح", fmt(r.profitFactor))
                 if (r.candlesEvaluated > 0) StatRow("الشموع المُحلَّلة", "${r.candlesEvaluated}")
                 if (r.failedAnalyses > 0) StatRow("تحليلات فاشلة", "${r.failedAnalyses}")
             }
         }
-        if (trades.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            SectionCard(title = "دفتر الصفقات (${trades.size})") {
-                val closed = trades.count { it.status == com.ainucleus.studio.data.trading.TradeStatus.CLOSED }
+
+        if (ledger.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            SectionCard(title = "دفتر الصفقات (${ledger.size})") {
+                val closed = ledger.count { it.status == TradeStatus.CLOSED }
                 if (closed > 0) Text("مغلقة: $closed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                trades.takeLast(20).reversed().forEach { t ->
-                    Surface(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                ledger.takeLast(20).reversed().forEach { t ->
+                    Surface(Modifier.fillMaxWidth().padding(vertical = 2.dp), shape = MaterialTheme.shapes.small) {
                         Column(Modifier.padding(8.dp)) {
                             Text(
-                                "${t.symbol} • ${if (t.direction.name == "LONG") "شراء" else "بيع"} • ${if (t.status.name == "OPEN") "مفتوحة" else "مغلقة"}",
+                                "${t.symbol} • ${if (t.direction == TradeDirection.LONG) "شراء" else "بيع"} • ${if (t.status == TradeStatus.OPEN) "مفتوحة" else "مغلقة"}",
                                 fontWeight = FontWeight.SemiBold,
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Text(
-                                "دخول ${t.entryPrice} → خروج ${t.exitPrice ?: "—"} • PnL ${String.format("%.2f", t.pnl)}" +
+                                "دخول ${fmt(t.entryPrice)} → خروج ${t.exitPrice?.let { fmt(it) } ?: "—"} • PnL ${fmt(t.pnl)}" +
                                     (t.exitReason?.let { " • $it" } ?: ""),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (t.pnl >= 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error

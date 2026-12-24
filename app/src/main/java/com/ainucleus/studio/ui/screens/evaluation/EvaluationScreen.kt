@@ -16,6 +16,7 @@ import com.ainucleus.studio.core.jobs.JobStatus
 import com.ainucleus.studio.data.db.entity.DatasetEntity
 import com.ainucleus.studio.data.eval.EvaluationService
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
 import kotlinx.coroutines.flow.flowOf
@@ -24,7 +25,6 @@ import kotlinx.coroutines.flow.flowOf
 fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
     val active by vm.activeModel.collectAsState()
     val jobs by vm.jobs.collectAsState()
-    val scroll = rememberScrollState()
     var qa by remember {
         mutableStateOf("ما هو RAG؟|RAG,استرجاع\nما الفرق بين Fine-Tuning وLoRA؟|أوزان,معاملات\nما هي GGUF؟|صيغة,نموذج")
     }
@@ -65,7 +65,7 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
     }
     val evals by evalsFlow.collectAsState(initial = emptyList())
 
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "مختبر التقييم") {
             if (active == null) Text("فعّل نموذجاً أولاً.", color = MaterialTheme.colorScheme.error)
             else {

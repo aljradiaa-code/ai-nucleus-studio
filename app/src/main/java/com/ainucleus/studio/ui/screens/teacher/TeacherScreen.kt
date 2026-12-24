@@ -9,12 +9,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import kotlinx.coroutines.launch
 
 @Composable
 fun TeacherScreen(vm: AppViewModel, nav: NavHostController) {
-    val scope = rememberCoroutineScope(); val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     var apiUrl by remember { mutableStateOf(vm.settings.teacherApiUrl) }
     var apiKey by remember { mutableStateOf(vm.settings.teacherApiKey) }
     var apiModel by remember { mutableStateOf(vm.settings.teacherModel) }
@@ -24,7 +25,7 @@ fun TeacherScreen(vm: AppViewModel, nav: NavHostController) {
     var kTopic by remember { mutableStateOf("") }; var kCount by remember { mutableStateOf("3") }
     var kStatus by remember { mutableStateOf<String?>(null) }; var kBusy by remember { mutableStateOf(false) }
     val active by vm.activeModel.collectAsState()
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "إعدادات المعلم الخارجي") {
             OutlinedTextField(apiUrl, { apiUrl = it; vm.settings.teacherApiUrl = it }, label = { Text("رابط API") }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(4.dp)); OutlinedTextField(apiKey, { apiKey = it; vm.settings.teacherApiKey = it }, label = { Text("مفتاح API") }, modifier = Modifier.fillMaxWidth(), singleLine = false)

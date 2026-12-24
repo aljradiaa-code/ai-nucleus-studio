@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.ainucleus.studio.engine.native_.NativeLlama
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,6 @@ fun ArenaScreen(vm: AppViewModel, nav: NavHostController) {
     var showAdd by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val scroll = rememberScrollState()
     var uploadError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { if (vm.isEngineLoaded) vm.refreshEngineStatus() }
@@ -82,7 +82,7 @@ fun ArenaScreen(vm: AppViewModel, nav: NavHostController) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "النموذج النشط") {
             if (activeModel == null) {
                 Text("لا يوجد نموذج نشط.", style = MaterialTheme.typography.bodyMedium)

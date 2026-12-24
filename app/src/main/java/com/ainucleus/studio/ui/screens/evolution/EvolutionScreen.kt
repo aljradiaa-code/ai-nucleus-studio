@@ -12,14 +12,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import kotlinx.coroutines.launch
 
 @Composable
 fun EvolutionScreen(vm: AppViewModel, nav: NavHostController) {
-    val active by vm.activeModel.collectAsState(); val scope = rememberCoroutineScope(); val scroll = rememberScrollState()
+    val active by vm.activeModel.collectAsState(); val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "سجل تطور النموذج") {
             if (active == null) Text("فعّل نموذجاً أولاً.", color = MaterialTheme.colorScheme.error)
             else {

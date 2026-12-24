@@ -1,6 +1,7 @@
 package com.ainucleus.studio
 
 import com.ainucleus.studio.data.trading.BacktestConfig
+import com.ainucleus.studio.data.trading.BacktestEvent
 import com.ainucleus.studio.data.trading.BacktestSimulator
 import com.ainucleus.studio.data.trading.Candle
 import com.ainucleus.studio.data.trading.Timeframe
@@ -325,5 +326,84 @@ class BacktestSimulatorTest {
         job.cancelAndJoin()
         assertTrue(job.isCancelled)
         assertFalse(never.isCompleted)
+    }
+
+    @Test
+    fun emitsOrderedEventsCoveringWarmupCandlesTradesAndCompletion() = runBlocking {
+        val candles = flatCandles(8)
+        candles[3] = bar(3, open = 100f, high = 104.5f, low = 99.5f, close = 103f)
+        val entryTime = 2 * 60_000L
+        val events = ArrayList<BacktestEvent>()
+
+        val result = BacktestSimulator().run(
+            candlesByTimeframe = mapOf(Timeframe.M5 to candles),
+            modelId = 7L,
+            symbol = "XAU/USD",
+            config = config,
+            signalProvider = { w ->
+                if (w[Timeframe.M5]!!.last().time == entryTime) signal(TradeDirection.LONG, sl = 98f, tp = 104f) else null
+            },
+            onEvent = { events += it }
+        )
+
+        // كل شمعة (بما فيها الإحماء) لها حدث CandleStep مرتب
+        val candleEvents = events.filterIsInstance<BacktestEvent.CandleStep>()
+        assertEquals((0..7).map { it * 60_000L }, candleEvents.map { it.candle.time })
+        assertEquals((0..7).toList(), candleEvents.map { it.index })
+        assertTrue(candleEvents.all { it.timeframe == Timeframe.M5 && it.total == 8 })
+
+        // أحداث Progress: تبدأ من بداية التقييم (2/8) وتتزايد حتى 8/8
+        val progresses = events.filterIsInstance<BacktestEvent.Progress>()
+        assertEquals(2 to 8, progresses.first().current to progresses.first().total)
+        assertEquals(8, progresses.last().current)
+        assertEquals(7, progresses.size)
+        assertTrue(progresses.zipWithNext().all { (a, b) -> b.current > a.current })
+
+        // فتح ثم إغلاق بنفس المعرّف
+        val opened = events.filterIsInstance<BacktestEvent.TradeOpened>().single()
+        val closed = events.filterIsInstance<BacktestEvent.TradeClosed>().single()
+        assertEquals(1L, opened.trade.id)
+        assertEquals(TradeStatus.OPEN, opened.trade.status)
+        assertEquals(opened.trade.id, closed.trade.id)
+        assertEquals(TradeStatus.CLOSED, closed.trade.status)
+        assertEquals(104f, closed.trade.exitPrice!!, 0.001f)
+        assertEquals(400f, closed.trade.pnl, 0.01f)
+
+        // الترتيب: شمعة 3 ← إغلاق الصفقة ← Progress؛ والفتح بعد شمعة 2 وقبل Progress الثالث
+        val idxCandle3 = events.indexOf(candleEvents[3])
+        val idxClosed = events.indexOf(closed)
+        assertTrue(idxCandle3 < idxClosed)
+        val openedIdx = events.indexOf(opened)
+        assertTrue(events.indexOf(candleEvents[2]) < openedIdx)
+        assertTrue(openedIdx < events.indexOf(progresses[1]))
+
+        // آخر حدث Completed يطابق النتيجة النهائية
+        val completed = events.last() as BacktestEvent.Completed
+        assertEquals(result, completed.result)
+    }
+
+    @Test
+    fun forcedCloseAtEndEmitsTradeClosedThenCompleted() = runBlocking {
+        val candles = flatCandles(8)
+        candles[7] = bar(7, open = 100f, high = 102f, low = 99f, close = 101f)
+        val events = ArrayList<BacktestEvent>()
+
+        BacktestSimulator().run(
+            candlesByTimeframe = mapOf(Timeframe.M5 to candles),
+            modelId = 1L,
+            symbol = "X",
+            config = config,
+            signalProvider = { w ->
+                if (w[Timeframe.M5]!!.last().time == 6 * 60_000L) signal(TradeDirection.LONG, sl = 95f, tp = 110f) else null
+            },
+            onEvent = { events += it }
+        )
+
+        val closedIdx = events.indexOfFirst { it is BacktestEvent.TradeClosed }
+        assertTrue(closedIdx >= 0)
+        val closed = events[closedIdx] as BacktestEvent.TradeClosed
+        assertEquals("نهاية الباكتيست", closed.trade.exitReason)
+        assertTrue(events.last() is BacktestEvent.Completed)
+        assertTrue(events.drop(closedIdx + 1).all { it is BacktestEvent.Completed })
     }
 }

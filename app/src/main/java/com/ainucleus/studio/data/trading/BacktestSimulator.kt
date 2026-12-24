@@ -39,7 +39,8 @@ class BacktestSimulator {
         signalProvider: suspend (window: Map<Timeframe, List<Candle>>) -> TradeSignal?,
         lessonProvider: suspend (Trade) -> String? = { null },
         onProgress: (Int, Int, Portfolio) -> Unit = { _, _, _ -> },
-        onTrade: (Trade) -> Unit = {}
+        onTrade: (Trade) -> Unit = {},
+        onEvent: (BacktestEvent) -> Unit = {}
     ): BacktestResult {
         currentCoroutineContext().ensureActive()
 
@@ -72,16 +73,20 @@ class BacktestSimulator {
         val trades = ArrayList<Trade>()
         val lessons = ArrayList<String>()
 
-        onProgress(
-            startIndex,
-            execCandles.size,
-            portfolioOf(balance, balance, null, trades, maxDrawdown)
-        )
+        // شموع الإحماء (قبل أول تقييم) تُبثّ كأحداث شارت فقط دون تقييم أو تقدم.
+        for (i in 0 until startIndex) {
+            currentCoroutineContext().ensureActive()
+            onEvent(BacktestEvent.CandleStep(execTf, execCandles[i], i, execCandles.size))
+        }
+        val initialPortfolio = portfolioOf(balance, balance, null, trades, maxDrawdown)
+        onEvent(BacktestEvent.Progress(startIndex, execCandles.size, initialPortfolio))
+        onProgress(startIndex, execCandles.size, initialPortfolio)
 
         for (i in startIndex..lastIndex) {
             currentCoroutineContext().ensureActive()
             val current = execCandles[i]
             candlesEvaluated++
+            onEvent(BacktestEvent.CandleStep(execTf, current, i, execCandles.size))
             var closedThisBar = false
 
             // 1) إدارة الخروج للصفقة المفتوحة من شموع سابقة فقط.
@@ -101,6 +106,7 @@ class BacktestSimulator {
                     )
                     trades.add(closed)
                     onTrade(closed)
+                    onEvent(BacktestEvent.TradeClosed(closed))
                     openTrade = null
                     stopLoss = 0f
                     takeProfit = 0f
@@ -151,6 +157,7 @@ class BacktestSimulator {
                             takeProfit = prepared.tp
                             nextTradeId++
                             onTrade(prepared.trade)
+                            onEvent(BacktestEvent.TradeOpened(prepared.trade))
                         }
                     }
                 }
@@ -165,11 +172,9 @@ class BacktestSimulator {
                 val dd = ((peakEquity - equity) / peakEquity).coerceAtLeast(0f)
                 if (dd > maxDrawdown) maxDrawdown = dd
             }
-            onProgress(
-                i + 1,
-                execCandles.size,
-                portfolioOf(balance, equity, openTrade, trades, maxDrawdown)
-            )
+            val progressPortfolio = portfolioOf(balance, equity, openTrade, trades, maxDrawdown)
+            onEvent(BacktestEvent.Progress(i + 1, execCandles.size, progressPortfolio))
+            onProgress(i + 1, execCandles.size, progressPortfolio)
         }
 
         currentCoroutineContext().ensureActive()
@@ -188,6 +193,7 @@ class BacktestSimulator {
             )
             trades.add(closed)
             onTrade(closed)
+            onEvent(BacktestEvent.TradeClosed(closed))
             openTrade = null
             try {
                 val lesson = lessonProvider(closed)
@@ -208,7 +214,7 @@ class BacktestSimulator {
         }
         val totalPnl = trades.sumOf { it.pnl.toDouble() }.toFloat()
         val winRate = if (trades.isNotEmpty()) winners.toFloat() / trades.size else 0f
-        return BacktestResult(
+        val result = BacktestResult(
             totalTrades = trades.size,
             winningTrades = winners,
             losingTrades = losers,
@@ -223,6 +229,8 @@ class BacktestSimulator {
             failedAnalyses = failedAnalyses,
             candlesEvaluated = candlesEvaluated
         )
+        onEvent(BacktestEvent.Completed(result))
+        return result
     }
 
     private data class PreparedOpen(val trade: Trade, val sl: Float, val tp: Float)

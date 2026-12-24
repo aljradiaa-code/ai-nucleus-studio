@@ -213,6 +213,7 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     val backtestResult: StateFlow<BacktestResult?> = tradingRepo.backtestResult
     val backtestPortfolio: StateFlow<Portfolio> = tradingRepo.backtestPortfolio
     val backtestTrades: StateFlow<List<Trade>> = tradingRepo.backtestTrades
+    val backtestFrame: StateFlow<BacktestFrame> = tradingRepo.backtestFrame
     val tradingCandles: StateFlow<List<Candle>> = tradingRepo.tradingCandles
     val wsConnected: StateFlow<Boolean> = tradingRepo.wsConnected
     val trades: StateFlow<List<Trade>> = tradingRepo.trades
@@ -546,6 +547,13 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     fun stopBacktest(): Boolean = jobManager.cancelActive(JobKind.BACKTEST)
     fun cancelJob(jobId: String): Boolean = jobManager.cancel(jobId)
     fun activeJob(kind: JobKind): JobState? = jobManager.activeJob(kind)
+
+    // ===== إعادة تشغيل الباكتيست الحي على الشارت =====
+    fun replayBacktest(speed: Float): Boolean = tradingRepo.startBacktestReplay(speed)
+    fun pauseBacktestReplay() = tradingRepo.pauseBacktestReplay()
+    fun resumeBacktestReplay(speed: Float): Boolean = tradingRepo.resumeBacktestReplay(speed)
+    fun seekBacktestEnd() = tradingRepo.seekBacktestEnd()
+    fun setBacktestReplaySpeed(speed: Float): Float = tradingRepo.setBacktestReplaySpeed(speed)
 
     fun loadPortfolio(modelId: Long) = viewModelScope.launch { tradingRepo.loadPortfolio(modelId) }
 

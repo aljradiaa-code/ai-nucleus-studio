@@ -32,6 +32,7 @@ import com.ainucleus.studio.data.training.DistillationService
 import com.ainucleus.studio.data.training.QualityGate
 import com.ainucleus.studio.data.training.TrainingRepository
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
 import kotlinx.coroutines.flow.flowOf
@@ -82,7 +83,6 @@ fun TrainingScreen(vm: AppViewModel, nav: NavHostController) {
 
 @Composable
 private fun DistillTab(vm: AppViewModel, model: com.ainucleus.studio.data.db.entity.ModelEntity, onGoToDatasets: () -> Unit) {
-    val scroll = rememberScrollState()
     var mode by remember { mutableStateOf(DistillationService.Mode.KNOWLEDGE_GROUNDED) }
     var topic by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("20") }
@@ -99,7 +99,7 @@ private fun DistillTab(vm: AppViewModel, model: com.ainucleus.studio.data.db.ent
         domain = "التداول", subSpecializations = listOf("الذهب XAUUSD", "إدارة المخاطر", "Heikin Ashi", "التحليل الفني")
     )
 
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp)) {
+    ScreenScroll {
         SectionCard(title = "إعداد التقطير") {
             Text("يحوّل المعلم معرفتك (كتب/PDF مستوردة) ونقاط ضعف النموذج إلى أمثلة تدريب عالية الجودة. النطاق الحالي: ${profile.domain}", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
@@ -208,10 +208,9 @@ private fun DistillTab(vm: AppViewModel, model: com.ainucleus.studio.data.db.ent
 @Composable
 private fun DatasetsTab(vm: AppViewModel, ctx: android.content.Context, datasets: List<DatasetEntity>, selectedDsId: Long?, onSelect: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
-    val scroll = rememberScrollState()
     var status by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<DatasetEntity?>(null) }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp)) {
+    ScreenScroll {
         SectionCard(title = "مجموعات البيانات (Datasets)") {
             Text("كل مجموعة = أمثلة مولّدة عبر بوابة الجودة ومقسّمة إلى train/val. الأمثلة المعتمدة فقط تُصدَّر.", style = MaterialTheme.typography.bodySmall)
             status?.let { Spacer(Modifier.height(6.dp)); Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
@@ -367,7 +366,6 @@ private fun ExportTab(
     datasets: List<DatasetEntity>, selectedDsId: Long?, onSelect: (Long) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val scroll = rememberScrollState()
     var baseModel by remember(model.id) { mutableStateOf(TrainingRepository.suggestHfBaseModel(model.name)) }
     var method by remember { mutableStateOf("qlora") }
     var epochs by remember { mutableStateOf("3") }
@@ -391,7 +389,7 @@ private fun ExportTab(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp)) {
+    ScreenScroll {
         SectionCard(title = "حزمة التدريب LoRA / QLoRA") {
             Text("تُنشئ الحزمة ملف ZIP يحتوي: بيانات train/val بصيغة ChatML + بطاقة البيانات + سكربت train_lora.py + سكربت الدمج والتحويل إلى GGUF + README عربي خطوة بخطوة.", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))

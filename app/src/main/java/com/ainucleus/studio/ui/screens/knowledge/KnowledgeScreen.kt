@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
 import kotlinx.coroutines.launch
@@ -42,7 +43,6 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
         val id = active?.id ?: return@LaunchedEffect
         vm.loadKnowledgeStats(id)
     }
-    val scroll = rememberScrollState()
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && active != null) {
@@ -54,7 +54,7 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "تغذية النموذج معرفة محلية") {
             Text("كل ملف تنشئه هنا يُفهرس في ذاكرة النموذج المحلية ويتعلم منه مباشرة (RAG) — لا تدريب خارجي.")
             Spacer(Modifier.height(8.dp))

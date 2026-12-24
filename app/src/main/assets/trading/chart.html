@@ -7,11 +7,11 @@
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { background: #0F172A; color: #F1F5F9; font-family: -apple-system, 'Segoe UI', sans-serif; overflow: hidden; width: 100vw; height: 100vh; }
   #chart { width: 100%; height: calc(100vh - 44px); }
-  #info { position: fixed; top: 0; left: 0; right: 0; height: 44px; background: rgba(15,23,42,0.95); border-bottom: 1px solid #334155; padding: 6px 12px; font-size: 13px; z-index: 10; display: flex; align-items: center; gap: 16px; }
-  #info .sym { color: #60A5FA; font-weight: 700; font-size: 15px; }
-  #info .tf { color: #22D3EE; font-weight: 600; }
-  #info .price { color: #F1F5F9; font-weight: 700; font-size: 15px; }
-  #info .change { font-size: 12px; }
+  #info { position: fixed; top: 0; left: 0; right: 0; height: 44px; background: rgba(15,23,42,0.95); border-bottom: 1px solid #334155; padding: 6px 12px; font-size: 13px; z-index: 10; display: flex; align-items: center; gap: 14px; overflow: hidden; }
+  #info .sym { color: #60A5FA; font-weight: 700; font-size: 15px; white-space: nowrap; }
+  #info .tf { color: #22D3EE; font-weight: 600; white-space: nowrap; }
+  #info .price { color: #F1F5F9; font-weight: 700; font-size: 15px; white-space: nowrap; }
+  #info .change { font-size: 12px; white-space: nowrap; }
   .up { color: #22C55E !important; }
   .down { color: #EF4444 !important; }
 </style>
@@ -30,7 +30,7 @@ var chart = LightweightCharts.createChart(document.getElementById('chart'), {
   layout: { background: { type: 'solid', color: '#0F172A' }, textColor: '#CBD5E1', fontSize: 11 },
   grid: { vertLines: { color: '#1E293B' }, horzLines: { color: '#1E293B' } },
   crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-  rightPriceScale: { borderColor: '#334155', scaleMargins: { top: 0.1, bottom: 0.1 } },
+  rightPriceScale: { borderColor: '#334155', scaleMargins: { top: 0.12, bottom: 0.12 } },
   timeScale: { borderColor: '#334155', timeVisible: true, secondsVisible: false, rightOffset: 5, barSpacing: 8 },
   handleScroll: true, handleScale: true
 });
@@ -46,53 +46,106 @@ var markers = [];
 var lastCandle = null;
 var firstCandle = null;
 
+function fmtPrice(v) {
+  if (typeof v !== 'number' || !isFinite(v)) return '—';
+  var a = Math.abs(v);
+  if (a >= 100) return v.toFixed(2);
+  if (a >= 1) return v.toFixed(4);
+  return v.toFixed(6);
+}
+
+function setInfoText(priceEl, changeEl, close, openRef) {
+  priceEl.textContent = fmtPrice(close);
+  if (openRef && isFinite(openRef) && openRef > 0) {
+    var change = close - openRef;
+    var pct = (change / openRef * 100).toFixed(2);
+    var arrow = change >= 0 ? '+' : '';
+    changeEl.textContent = arrow + fmtPrice(change) + ' (' + pct + '%)';
+    priceEl.className = change >= 0 ? 'price up' : 'price down';
+    changeEl.className = change >= 0 ? 'change up' : 'change down';
+  } else {
+    changeEl.textContent = '—';
+    priceEl.className = 'price';
+    changeEl.className = 'change';
+  }
+}
+
+function refreshInfo(close) {
+  var priceEl = document.getElementById('price');
+  var changeEl = document.getElementById('change');
+  if (typeof close !== 'number' || !isFinite(close)) {
+    priceEl.textContent = '—';
+    priceEl.className = 'price';
+    changeEl.textContent = '—';
+    changeEl.className = 'change';
+    return;
+  }
+  setInfoText(priceEl, changeEl, close, firstCandle ? firstCandle.open : null);
+}
+
 window.Android = {
   setSymbol: function(s, tf) {
     document.getElementById('sym').textContent = s;
     document.getElementById('tf').textContent = tf;
   },
 
-  // ضبط كل الشموع دفعة واحدة — هذا هو الإصلاح الأساسي
+  // ضبط كل الشموع دفعة واحدة (إعادة ضبط كاملة)
   setCandles: function(jsonStr) {
     try {
       var data = JSON.parse(jsonStr);
-      if (!data || !data.length) return;
+      if (!Array.isArray(data)) return;
+      if (!data.length) {
+        series.setData([]);
+        firstCandle = null;
+        lastCandle = null;
+        refreshInfo(NaN);
+        return;
+      }
       // ترتيب تصاعدي حسب الوقت (مطلوب لـ Lightweight Charts)
       data.sort(function(a, b) { return a.time - b.time; });
       series.setData(data);
       firstCandle = data[0];
       lastCandle = data[data.length - 1];
-      // تحديث السعر
-      var priceEl = document.getElementById('price');
-      var changeEl = document.getElementById('change');
-      var close = lastCandle.close;
-      priceEl.textContent = close.toFixed(2);
-      var change = close - firstCandle.open;
-      var pct = (change / firstCandle.open * 100).toFixed(2);
-      if (change >= 0) {
-        priceEl.className = 'price up';
-        changeEl.textContent = '+' + change.toFixed(2) + ' (' + pct + '%)';
-        changeEl.className = 'change up';
-      } else {
-        priceEl.className = 'price down';
-        changeEl.textContent = change.toFixed(2) + ' (' + pct + '%)';
-        changeEl.className = 'change down';
-      }
+      refreshInfo(lastCandle.close);
       chart.timeScale().fitContent();
     } catch(e) {
       console.error('setCandles error:', e);
     }
   },
 
-  // تحديث شمعة واحدة (للبيانات الحية)
-  addCandle: function(time, open, high, low, close) {
-    series.update({ time: time, open: open, high: high, low: low, close: close });
-    lastCandle = { time: time, open: open, high: high, low: low, close: close };
-    if (!firstCandle) firstCandle = lastCandle;
-    var priceEl = document.getElementById('price');
-    priceEl.textContent = close.toFixed(2);
+  // إلحاق شمعة جديدة أو تحديث آخر شمعة (للبث الحي وإعادة التشغيل)
+  appendCandle: function(jsonStr) {
+    try {
+      var c = JSON.parse(jsonStr);
+      if (!c || typeof c.time !== 'number') return;
+      series.update(c);
+      if (lastCandle && c.time < lastCandle.time) return;
+      lastCandle = c;
+      if (!firstCandle) firstCandle = c;
+      refreshInfo(c.close);
+    } catch(e) {
+      console.error('appendCandle error:', e);
+    }
   },
 
+  // استبدال العلامات كاملة (مشتقة من دفتر الصفقات في التطبيق)
+  setMarkers: function(jsonStr) {
+    try {
+      var list = JSON.parse(jsonStr);
+      markers = Array.isArray(list) ? list : [];
+      markers.sort(function(a, b) { return (a.time || 0) - (b.time || 0); });
+      series.setMarkers(markers);
+    } catch(e) {
+      console.error('setMarkers error:', e);
+    }
+  },
+
+  // تحديث شمعة واحدة (واجهة قديمة)
+  addCandle: function(time, open, high, low, close) {
+    window.Android.appendCandle(JSON.stringify({ time: time, open: open, high: high, low: low, close: close }));
+  },
+
+  // إضافة علامة واحدة تراكميًا (واجهة قديمة)
   addMarker: function(time, type, price, text) {
     markers.push({
       time: time,
@@ -101,15 +154,22 @@ window.Android = {
       shape: type === 'buy' ? 'arrowUp' : 'arrowDown',
       text: text || (type === 'buy' ? 'شراء' : 'بيع')
     });
+    markers.sort(function(a, b) { return a.time - b.time; });
     series.setMarkers(markers);
   },
 
-  clear: function() {
-    markers.length = 0;
+  clearChart: function() {
+    markers = [];
     series.setMarkers([]);
     series.setData([]);
     firstCandle = null;
     lastCandle = null;
+    refreshInfo(NaN);
+  },
+
+  // اسم قديم للتوافق
+  clear: function() {
+    window.Android.clearChart();
   },
 
   fitContent: function() {

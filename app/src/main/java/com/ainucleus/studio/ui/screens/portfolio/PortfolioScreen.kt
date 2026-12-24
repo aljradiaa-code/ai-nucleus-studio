@@ -14,6 +14,7 @@ import androidx.navigation.NavHostController
 import com.ainucleus.studio.data.trading.TradeDirection
 import com.ainucleus.studio.data.trading.TradeStatus
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
 import kotlinx.coroutines.launch
@@ -21,10 +22,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun PortfolioScreen(vm: AppViewModel, nav: NavHostController) {
     val portfolio by vm.portfolio.collectAsState(); val trades by vm.trades.collectAsState(); val active by vm.activeModel.collectAsState()
-    val scope = rememberCoroutineScope(); val scroll = rememberScrollState(); var askStatus by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope(); var askStatus by remember { mutableStateOf<String?>(null) }
     // تحديث المحفظة الورقية تلقائياً عند فتح الشاشة أو تبديل النموذج النشط
     LaunchedEffect(active?.id) { active?.let { vm.loadPortfolio(it.id) } }
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "المحفظة") { StatRow("الرصيد", String.format("%.2f", portfolio.balance)); StatRow("حقوق الملكية", String.format("%.2f", portfolio.equity)); portfolio.openTrade?.let { Spacer(Modifier.height(8.dp)); Text("صفقة مفتوحة:", fontWeight = FontWeight.SemiBold); StatRow("الاتجاه", if (it.direction == TradeDirection.LONG) "شراء" else "بيع"); StatRow("الدخول", "${it.entryPrice}") } }
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "إحصاءات الأداء") { StatRow("إجمالي الصفقات", "${portfolio.totalTrades}"); StatRow("الرابحة", "${portfolio.winningTrades}"); StatRow("الخاسرة", "${portfolio.losingTrades}"); StatRow("معدل الربح", "${(portfolio.winRate * 100).toInt()}%"); StatRow("إجمالي PnL", String.format("%.2f", portfolio.totalPnl)); StatRow("أقصى تراجع", "${(portfolio.maxDrawdown * 100).toInt()}%") }

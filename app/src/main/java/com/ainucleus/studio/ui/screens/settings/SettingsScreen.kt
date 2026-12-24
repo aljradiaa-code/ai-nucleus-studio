@@ -11,12 +11,12 @@ import android.content.Intent
 import androidx.navigation.NavHostController
 import androidx.compose.ui.platform.LocalContext
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
 
 @Composable
 fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
-    val scroll = rememberScrollState()
     var ctx by remember { mutableStateOf(vm.settings.contextLength.toString()) }
     var threads by remember { mutableStateOf(vm.settings.threadCount.toString()) }
     var temp by remember { mutableStateOf(vm.settings.temperature.toString()) }
@@ -28,7 +28,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
     var tradingSymbol by remember { mutableStateOf(vm.settings.tradingSymbol) }
     var pollingInterval by remember { mutableStateOf(vm.settings.pollingIntervalSeconds.toString()) }
 
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
+    ScreenScroll {
         SectionCard(title = "إعدادات المحرك") {
             OutlinedTextField(ctx, { ctx = it; ctx.toIntOrNull()?.let { v -> vm.settings.contextLength = v } }, label = { Text("طول السياق") }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(4.dp)); OutlinedTextField(threads, { threads = it; threads.toIntOrNull()?.let { v -> vm.settings.threadCount = v } }, label = { Text("عدد الخيوط") }, modifier = Modifier.fillMaxWidth())

@@ -21,14 +21,15 @@ import com.ainucleus.studio.data.model.ModelPreset
 import com.ainucleus.studio.data.model.ModelRepository
 import com.ainucleus.studio.engine.native_.NativeLlama
 import com.ainucleus.studio.ui.AppViewModel
+import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
 import com.ainucleus.studio.ui.components.StatusBadge
 
 @Composable
 fun ModelStoreScreen(vm: AppViewModel, nav: NavHostController) {
-    val models by vm.models.collectAsState(); val scroll = rememberScrollState()
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(scroll)) {
+    val models by vm.models.collectAsState()
+    ScreenScroll {
         SectionCard(title = "حالة المحرك الأصلي") {
             val avail = NativeLlama.isAvailable(); val err = NativeLlama.nativeError()
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(if (avail) Icons.Filled.CheckCircle else Icons.Filled.Memory, contentDescription = null, tint = if (avail) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error); Spacer(Modifier.width(8.dp)); Column { Text(if (avail) "libllama.so محمّلة — تشغيل حقيقي" else "المكتبة غير متوفرة", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold); Text(if (avail) "توليد لغة فعلية بـ llama.cpp" else (err ?: "تنفيذ احتياطي"), style = MaterialTheme.typography.bodySmall, color = if (avail) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) } }
