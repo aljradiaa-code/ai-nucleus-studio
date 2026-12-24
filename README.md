@@ -9,8 +9,15 @@
 
 - **CI** (`.github/workflows/ci.yml`): فحص سكربتات التدريب + اختبارات الوحدة + بناء `app-debug.apk` مع JNI/CMake ورفعه كـ Artifact.
 - **Release APK** (`.github/workflows/release.yml`): عند دفع وسم `v*` يبني APK/AAB وينشر Release مع `SHA256SUMS.txt`.
-- **Train LoRA/QLoRA** (`.github/workflows/train-lora.yml`): يدعم وضع Smoke على CPU، أو تدريباً حقيقياً على Runner خاص بوسم `self-hosted-gpu`.
+- **Train LoRA/QLoRA** (`.github/workflows/train-lora.yml`): يدعم وضع Smoke على CPU، أو تدريباً حقيقياً على Runner خاص بوسم `self-hosted-gpu`، ويرفع `merged-model` و`model-bundle`.
+- **Export GGUF** (`.github/workflows/export-gguf.yml`): يحوّل `merged-model` من run تدريب محدد إلى GGUF Q4_K_M ويسجّل مرشحاً في manifest.
+- **Dataset Build & Gate** (`.github/workflows/dataset-build.yml`): يتحقق من بوابة جودة البيانات ويصدّر `dataset-card`.
+- **Evaluate Model** (`.github/workflows/evaluate-model.yml`): تقييم حتمي (exact-match / token-F1 اختيارياً) + التحقق من manifest/GGUF.
 - **Publish Model** (`.github/workflows/publish-model.yml`): يسجل GGUF في `models/manifest.json` مع SHA-256 وينشره كـ Release.
+- **Nightly Checks** (`.github/workflows/nightly.yml`): فحوص الأتمتة اليومية + اختبارات الوحدة.
+
+## مجموعة بيانات تجريبية
+`datasets/sample/{train,val}.jsonl` — 13 سؤال تدريب و3 أسئلة تحقق تعليمية عربية (بدون تسرّب)، للاختبار السريع للمسارات. للتدريب الحقيقي ضع بياناتك في `datasets/current/`.
 
 ## سكربتات الأتمتة
 - `scripts/training/validate_training_assets.py`: استبدال المتغيرات، `py_compile`، `bash -n`، ومجموعة بيانات اصطناعية للفحص.

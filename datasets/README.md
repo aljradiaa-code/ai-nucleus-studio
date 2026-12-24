@@ -20,3 +20,6 @@ python3 scripts/training/validate_dataset.py --dataset-dir datasets/current --ou
 ```
 
 المعيار: أدوار صحيحة، نصوص غير فارغة، لا تكرار داخل المجموعة، لا تسرّب بين train/val، ونسبة تحقق معقولة.
+
+## مجموعة العينة
+`datasets/sample/{train,val}.jsonl` جاهزة للفحص السريع (13/3). انسخها إلى `datasets/current/` كنقطة بداية أو استبدلها ببياناتك، ولا تضع بيانات حقيقية حساسة في المستودع العام.

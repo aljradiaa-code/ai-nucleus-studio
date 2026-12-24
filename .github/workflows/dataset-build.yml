@@ -1,0 +1,53 @@
+name: Dataset Build & Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset_dir:
+        description: "Folder containing train.jsonl and val.jsonl"
+        required: true
+        default: "datasets/sample"
+      min_train:
+        description: "Minimum train rows"
+        required: true
+        default: "10"
+      min_val:
+        description: "Minimum validation rows"
+        required: true
+        default: "1"
+  push:
+    paths:
+      - "datasets/**"
+      - "scripts/training/validate_dataset.py"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate dataset gate & export card
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate dataset quality gate
+        env:
+          DATASET_DIR: ${{ github.event.inputs.dataset_dir || 'datasets/sample' }}
+          MIN_TRAIN: ${{ github.event.inputs.min_train || '10' }}
+          MIN_VAL: ${{ github.event.inputs.min_val || '1' }}
+        run: |
+          python3 scripts/training/validate_dataset.py \
+            --dataset-dir "$DATASET_DIR" \
+            --min-train "$MIN_TRAIN" --min-val "$MIN_VAL" \
+            --out-card build/dataset-card.json
+      - name: Validate training assets too
+        run: python3 scripts/training/validate_training_assets.py
+      - name: Upload dataset card
+        uses: actions/upload-artifact@v4
+        with:
+          name: dataset-card
+          path: build/dataset-card.json
+          if-no-files-found: error
+          retention-days: 30

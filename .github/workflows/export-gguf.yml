@@ -1,0 +1,73 @@
+name: Export GGUF
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Training run id that uploaded the 'merged-model' artifact"
+        required: true
+      version:
+        description: "Model version label (e.g. vYYYYMMDD-rN)"
+        required: true
+      base_model:
+        description: "Base model id used during training"
+        required: true
+        default: "Qwen/Qwen2.5-0.5B-Instruct"
+      quant:
+        description: "GGUF quantization type"
+        type: choice
+        options: [Q4_K_M, Q4_K_S, Q5_K_M, Q8_0]
+        default: Q4_K_M
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  export:
+    name: Convert merged model to GGUF & quantize
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download merged model artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist/model
+          gh run download "${{ inputs.run_id }}" -n merged-model -D dist/model
+          find dist/model -maxdepth 3 -type f | head -20
+      - name: Render export script
+        run: |
+          python3 scripts/training/render_assets.py --out build/training \
+            --base-model "${{ inputs.base_model }}" --method qlora
+      - name: Convert to GGUF and quantize
+        env:
+          QUANT: ${{ inputs.quant }}
+        run: |
+          MERGED_DIR="$(find dist/model -maxdepth 3 -name config.json -printf '%h\n' | head -1)"
+          test -n "$MERGED_DIR" || { echo "merged model config.json not found"; exit 1; }
+          OUT_NAME="nucleus-specialized-${QUANT}.gguf" MERGED_DIR="$MERGED_DIR" \
+            OUT_DIR=dist/gguf LLAMA_CPP_DIR=dist/llama.cpp \
+            bash build/training/merge_to_gguf.sh
+      - name: Validate GGUF and register candidate manifest
+        env:
+          QUANT: ${{ inputs.quant }}
+        run: |
+          GGUF="dist/gguf/nucleus-specialized-${QUANT}.gguf"
+          python3 scripts/models/update_manifest.py \
+            --manifest dist/manifest.json --gguf "$GGUF" \
+            --version "${{ inputs.version }}" --base-model "${{ inputs.base_model }}" \
+            --method qlora --notes "exported by run ${{ github.run_id }} from training run ${{ inputs.run_id }}"
+      - name: Upload GGUF bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: gguf-bundle
+          path: |
+            dist/gguf/*.gguf
+            dist/manifest.json
+          if-no-files-found: error
+          retention-days: 14

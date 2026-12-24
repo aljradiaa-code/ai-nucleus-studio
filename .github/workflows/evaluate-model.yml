@@ -1,0 +1,63 @@
+name: Evaluate Model
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset_dir:
+        description: "Folder containing train.jsonl and val.jsonl"
+        required: true
+        default: "datasets/sample"
+      predictions:
+        description: "Optional predictions JSONL path (prompt/prediction rows)"
+        required: false
+        default: ""
+      manifest:
+        description: "Optional model manifest path to verify"
+        required: false
+        default: "models/manifest.json"
+      version:
+        description: "Optional model version inside the manifest"
+        required: false
+        default: ""
+      min_exact:
+        description: "Minimum normalized exact-match score (0..1)"
+        required: true
+        default: "0"
+      min_token_f1:
+        description: "Minimum average token F1 (0..1)"
+        required: true
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: Deterministic evaluation gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run evaluation gate
+        env:
+          DATASET_DIR: ${{ github.event.inputs.dataset_dir }}
+          PREDICTIONS: ${{ github.event.inputs.predictions }}
+          MANIFEST: ${{ github.event.inputs.manifest }}
+          VERSION: ${{ github.event.inputs.version }}
+          MIN_EXACT: ${{ github.event.inputs.min_exact }}
+          MIN_F1: ${{ github.event.inputs.min_token_f1 }}
+        run: |
+          ARGS=(--dataset-dir "$DATASET_DIR" --min-exact "$MIN_EXACT" --min-token-f1 "$MIN_F1" --out build/eval-report.json)
+          if [ -n "$PREDICTIONS" ]; then ARGS+=(--predictions "$PREDICTIONS"); fi
+          if [ -n "$MANIFEST" ] && [ -f "$MANIFEST" ]; then ARGS+=(--manifest "$MANIFEST"); fi
+          if [ -n "$VERSION" ]; then ARGS+=(--version "$VERSION"); fi
+          python3 scripts/models/evaluate_model.py "${ARGS[@]}"
+      - name: Upload evaluation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: build/eval-report.json
+          if-no-files-found: error
+          retention-days: 30

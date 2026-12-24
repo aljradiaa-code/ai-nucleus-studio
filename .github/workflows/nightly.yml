@@ -1,0 +1,65 @@
+name: Nightly Checks
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  automation:
+    name: Automation & data gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate training assets
+        run: python3 scripts/training/validate_training_assets.py
+      - name: Validate sample dataset gate
+        run: |
+          python3 scripts/training/validate_dataset.py \
+            --dataset-dir datasets/sample --min-train 10 --min-val 1 \
+            --out-card build/dataset-card.json
+      - name: Evaluate gate (sample dataset + manifest)
+        run: |
+          python3 scripts/models/evaluate_model.py \
+            --dataset-dir datasets/sample --manifest models/manifest.json \
+            --out build/eval-report.json
+
+  android-tests:
+    name: Android unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Install SDK platform and build-tools
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$(find "$SDK" -path '*/bin/sdkmanager' -type f 2>/dev/null | sort | tail -1)"
+          test -n "$SDKM" || { echo "sdkmanager not found under $SDK"; exit 1; }
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0"
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -92,6 +92,13 @@ jobs:
             --version "$VERSION" --base-model "${{ inputs.base_model }}" \
             --method "${{ inputs.method }}" --dataset-sha "$DATASET_SHA" \
             --notes "automated training run ${GITHUB_RUN_ID}"
+      - name: Upload merged model for GGUF export
+        uses: actions/upload-artifact@v4
+        with:
+          name: merged-model
+          path: build/output/merged/
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload model bundle
         uses: actions/upload-artifact@v4
         with:

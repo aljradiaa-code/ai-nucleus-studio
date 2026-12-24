@@ -13,6 +13,13 @@
    - `self-hosted-gpu`: يستبدل القيم، يفحص البيانات، يدرّب QLoRA/LoRA، يدمج، يحوّل إلى GGUF، يكمّم Q4_K_M، ويسجل النموذج في manifest ويرفع حزمة `model-bundle`.
 4. `publish-model.yml` (تشغيل يدوي بعد التدريب):
    - ينزّل `model-bundle` من run محدد، يتحقق من GGUF، يحدّث `models/manifest.json` ويدفعه إلى `main`، وينشر Release باسم `model-<version>` مع GGUF وبطاقة البيانات.
+5. `dataset-build.yml`: عند تعديل `datasets/**` أو يدوياً — يفحص بوابة الجودة ويصدّر `dataset-card`.
+6. `evaluate-model.yml` (تشغيل يدوي): يفحص مجموعة التحقق وmanifest، ويحسب exact-match وtoken-F1 عند تمرير ملف تنبؤات.
+7. `export-gguf.yml` (تشغيل يدوي): ينزّل `merged-model` من run تدريب محدد، يحوّل إلى GGUF ويكمّم ثم يرفع `gguf-bundle` وmanifest مرشحاً.
+8. `nightly.yml`: يومياً 02:30 UTC — فحوص الأتمتة والبيانات وتقييم البوابة + اختبارات الوحدة.
+
+## مجموعة العينة
+`datasets/sample/` (13 تدريب / 3 تحقق) تُستخدم للتحقق السريع من المسارات وجدولة الفحوص. التدريب الحقيقي يستخدم `datasets/current/`.
 
 ## متطلبات التدريب الحقيقي
 - Runner خاص بوسمين `self-hosted` و`gpu` (أو GPU cloud مربوط بالمستودع) لأن runners العامة على GitHub لا تملك GPU.
