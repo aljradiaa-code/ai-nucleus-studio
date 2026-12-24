@@ -39,10 +39,9 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
-      - name: Set up Android SDK tools
-        uses: android-actions/setup-android@v3
       - name: Install SDK platform, build-tools, NDK and CMake
         run: |
+          which sdkmanager
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
       - name: Run unit tests
