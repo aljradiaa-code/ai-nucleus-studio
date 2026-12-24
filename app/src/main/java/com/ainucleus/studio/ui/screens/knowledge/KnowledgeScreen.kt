@@ -120,7 +120,7 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
                     enabled = active != null && !indexing,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) { Text("بناء/تحديث فهرس المعرفة") }
-                if (!vm.llmFactory.isLoaded()) {
+                if (!vm.isEngineLoaded) {
                     Spacer(Modifier.height(4.dp))
                     Text("ملاحظة: حمّل النموذج أولاً حتى تستطيع بناء الفهرس.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }

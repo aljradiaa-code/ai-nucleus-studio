@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.os.Build
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import com.ainucleus.studio.core.di.AppContainer
 import com.ainucleus.studio.data.db.AppDatabase
 import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.engine.LlmEngineFactory
@@ -15,6 +16,7 @@ class AIApplication : Application(), Configuration.Provider {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val settings: SettingsRepository by lazy { SettingsRepository(this) }
     val llmFactory: LlmEngineFactory by lazy { LlmEngineFactory(this) }
+    val container: AppContainer by lazy { AppContainer(this) }
     override fun onCreate() {
         super.onCreate()
         LocaleHelper.applyAppLocale(this)

@@ -66,7 +66,7 @@ fun TeacherScreen(vm: AppViewModel, nav: NavHostController) {
                             kStatus = r.fold(
                                 onSuccess = { n ->
                                     var msg = "خُزّنت $n وحدة معرفية في قاعدة معرفة النموذج المحلي."
-                                    if (vm.llmFactory.isLoaded()) {
+                                    if (vm.isEngineLoaded) {
                                         msg += " جارٍ فهرستها في ذاكرة النموذج…"
                                         val p = vm.ragService.indexAll(active!!.id)
                                         msg += " تمت الفهرسة (${p.done} مقطعاً)."

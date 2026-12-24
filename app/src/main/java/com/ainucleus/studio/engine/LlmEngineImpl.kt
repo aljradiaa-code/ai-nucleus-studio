@@ -23,6 +23,14 @@ class LlmEngineImpl : LlmEngine {
             Log.e(TAG, "model file too small: ${file.length()} bytes")
             return false
         }
+        if (loaded && loadedPath == modelPath) {
+            Log.i(TAG, "model already loaded: $modelPath")
+            return true
+        }
+        if (loaded) {
+            Log.i(TAG, "unloading previous model before loading new one: $loadedPath")
+            unload()
+        }
         Log.i(TAG, "loading model: $modelPath (${file.length() / 1024 / 1024}MB), ctx=$contextLength, threads=$threadCount")
 
         if (!NativeLlama.isAvailable()) {

@@ -5,8 +5,11 @@ import com.ainucleus.studio.AIApplication
 import com.ainucleus.studio.data.db.entity.ChunkEntity
 import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.data.training.ArabicText
-import com.ainucleus.studio.engine.LlmEngine
+import com.ainucleus.studio.core.inference.InferenceGateway
+import com.ainucleus.studio.core.inference.InferencePriority
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import kotlin.math.min
@@ -16,7 +19,7 @@ import kotlin.math.sqrt
  * RAG v3: استرجاع هجين (تمثيلات دلالية + تغطية معجمية) + إعادة ترتيب MMR للتنويع
  * + قياس جودة الاسترجاع (Recall@K / MRR) + برومبت مصادر مرقّمة.
  */
-class RagService(private val app: AIApplication, private val engine: LlmEngine, private val settings: SettingsRepository) {
+class RagService(private val app: AIApplication, private val gateway: InferenceGateway, private val settings: SettingsRepository) {
     data class RetrievalResult(val chunks: List<ChunkEntity>, val queryEmbedding: FloatArray? = null, val scores: List<Float> = emptyList())
     data class AnswerWithSources(val answer: String, val sources: List<Source>, val usedRag: Boolean)
     data class Source(val documentName: String, val pageNumber: Int, val heading: String?, val snippet: String)
@@ -26,13 +29,21 @@ class RagService(private val app: AIApplication, private val engine: LlmEngine, 
 
     private data class Scored(val chunk: ChunkEntity, val score: Float, val tokens: Set<String>, val emb: FloatArray?)
 
-    suspend fun retrieve(modelId: Long, query: String, topK: Int = settings.ragTopK): RetrievalResult = withContext(Dispatchers.IO) {
+    suspend fun retrieve(
+        modelId: Long,
+        query: String,
+        topK: Int = settings.ragTopK,
+        priority: InferencePriority = InferencePriority.CHAT
+    ): RetrievalResult = withContext(Dispatchers.IO) {
         val k = topK.coerceIn(1, 20)
         val all = app.database.knowledgeDao().getChunks(modelId)
         if (all.isEmpty()) return@withContext RetrievalResult(emptyList(), null)
 
+        ensureActive()
         val queryEmb: FloatArray? = try {
-            if (engine.isLoaded) engine.embed(query) else null
+            if (gateway.isLoaded) gateway.embed(query, priority) else null
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.w(TAG, "query embed failed: ${e.message}"); null
         }
@@ -97,14 +108,15 @@ class RagService(private val app: AIApplication, private val engine: LlmEngine, 
     }
 
     suspend fun answerWithSources(modelId: Long, query: String): AnswerWithSources = withContext(Dispatchers.IO) {
-        if (!settings.ragEnabled) return@withContext AnswerWithSources(engine.chat(listOf("user" to query), maxTokens = 384, temperature = settings.temperature), emptyList(), false)
-        val retrieval = retrieve(modelId, query)
-        if (retrieval.chunks.isEmpty()) return@withContext AnswerWithSources(engine.chat(listOf("user" to query), maxTokens = 384, temperature = settings.temperature) + "\n\n[لا توجد مصادر]", emptyList(), false)
+        ensureActive()
+        if (!settings.ragEnabled) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = 384, temperature = settings.temperature, priority = InferencePriority.CHAT), emptyList(), false)
+        val retrieval = retrieve(modelId, query, priority = InferencePriority.CHAT)
+        if (retrieval.chunks.isEmpty()) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = 384, temperature = settings.temperature, priority = InferencePriority.CHAT) + "\n\n[لا توجد مصادر]", emptyList(), false)
         val context = retrieval.chunks.mapIndexed { i, c -> "[S${i + 1} — ${c.heading ?: "قسم"} — صفحة ${c.pageNumber}]\n${c.content}" }.joinToString("\n\n")
         val userPrompt = buildGroundedPrompt(query, context)
-        val ans = engine.chat(
+        val ans = gateway.chat(
             listOf("system" to "أنت مساعد متخصص يجيب بالاعتماد على المصادر المرفقة فقط. اذكر أرقام المصادر [S1] [S2] عند الاستشهاد. إن لم تجد الإجابة في المصادر فقل صراحة: لا أعلم." , "user" to userPrompt),
-            maxTokens = 384, temperature = settings.temperature
+            maxTokens = 384, temperature = settings.temperature, priority = InferencePriority.CHAT
         )
         AnswerWithSources(ans, retrieval.chunks.map { c -> val doc = app.database.knowledgeDao().getDocument(c.documentId); Source(doc?.fileName ?: "مستند", c.pageNumber, c.heading, c.content.take(120)) }, true)
     }
@@ -119,14 +131,22 @@ class RagService(private val app: AIApplication, private val engine: LlmEngine, 
         var done = 0; var failed = 0
         onProgress(IndexProgress(0, total, 0))
         if (total == 0) return@withContext IndexProgress(0, 0, 0)
-        if (!engine.isLoaded) return@withContext IndexProgress(0, total, 0)
+        if (!gateway.isLoaded) return@withContext IndexProgress(0, total, 0)
         for (c in pending) {
+            ensureActive()
             try {
                 val text = c.content.take(1500)
                 var emb: FloatArray? = null
                 var attempt = 0
                 while (attempt < 2 && emb == null) {
-                    emb = try { engine.embed(text) } catch (e: Exception) { Log.e(TAG, "embed chunk ${c.id} attempt $attempt failed: ${e.message}"); null }
+                    ensureActive()
+                    emb = try {
+                        gateway.embed(text, InferencePriority.INDEXING)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        Log.e(TAG, "embed chunk ${c.id} attempt $attempt failed: ${e.message}"); null
+                    }
                     attempt++
                 }
                 if (emb != null && emb.isNotEmpty()) {
@@ -135,6 +155,8 @@ class RagService(private val app: AIApplication, private val engine: LlmEngine, 
                     app.database.knowledgeDao().setEmbedding(c.id, arr.toString())
                     done++
                 } else failed++
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 Log.e(TAG, "embed chunk ${c.id} failed: ${e.message}")
                 failed++
@@ -146,12 +168,18 @@ class RagService(private val app: AIApplication, private val engine: LlmEngine, 
     }
 
     /** قياس جودة الاسترجاع: هل المصدر الصحيح ضمن أعلى K نتائج؟ + MRR */
-    suspend fun evaluateRetrieval(modelId: Long, queries: List<RetrievalQuery>, k: Int = settings.ragTopK): RetrievalEvalResult = withContext(Dispatchers.IO) {
+    suspend fun evaluateRetrieval(
+        modelId: Long,
+        queries: List<RetrievalQuery>,
+        k: Int = settings.ragTopK,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): RetrievalEvalResult = withContext(Dispatchers.IO) {
         if (queries.isEmpty()) return@withContext RetrievalEvalResult(0, 0, 0f, 0f)
         var hits = 0
         var mrrSum = 0f
-        for (q in queries) {
-            val got = retrieve(modelId, q.query, k).chunks
+        for ((qIndex, q) in queries.withIndex()) {
+            ensureActive()
+            val got = retrieve(modelId, q.query, k, priority = InferencePriority.EVALUATION).chunks
             var rank = -1
             for ((idx, c) in got.withIndex()) {
                 val match = (q.expectedChunkId != null && c.id == q.expectedChunkId) ||
@@ -159,6 +187,7 @@ class RagService(private val app: AIApplication, private val engine: LlmEngine, 
                 if (match) { rank = idx + 1; break }
             }
             if (rank > 0) { hits++; mrrSum += 1f / rank }
+            onProgress(qIndex + 1, queries.size)
         }
         RetrievalEvalResult(queries.size, hits, hits.toFloat() / queries.size, mrrSum / queries.size)
     }

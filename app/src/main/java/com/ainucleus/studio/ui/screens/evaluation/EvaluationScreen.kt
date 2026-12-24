@@ -7,23 +7,44 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import com.ainucleus.studio.core.jobs.JobKind
+import com.ainucleus.studio.core.jobs.JobState
+import com.ainucleus.studio.core.jobs.JobStatus
 import com.ainucleus.studio.data.db.entity.DatasetEntity
 import com.ainucleus.studio.data.eval.EvaluationService
 import com.ainucleus.studio.ui.AppViewModel
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
-import kotlinx.coroutines.launch
 
 @Composable
 fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
-    val active by vm.activeModel.collectAsState(); val scope = rememberCoroutineScope(); val scroll = rememberScrollState()
+    val active by vm.activeModel.collectAsState()
+    val jobs by vm.jobs.collectAsState()
+    val scroll = rememberScrollState()
     var qa by remember { mutableStateOf("ما هو RAG؟|RAG,استرجاع\nما الفرق بين Fine-Tuning وLoRA؟|أوزان,معاملات\nما هي GGUF؟|صيغة,نموذج") }
-    var result by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
     var datasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
     var selectedDsId by remember { mutableStateOf<Long?>(null) }
+
+    // كل حالة التقييم مشتقة من JobManager.
+    val evalJobs = remember(jobs) {
+        jobs.values.filter { it.kind.isEvaluationKind }.sortedByDescending { it.createdAt }
+    }
+    val activeEval = evalJobs.firstOrNull { it.isActive }
+    val latestEval = evalJobs.firstOrNull()
+    val busy = activeEval != null
+    val resultText: String? = activeEval?.let {
+        "${it.kind.labelAr}: ${it.message.ifBlank { "${((it.progress ?: 0f) * 100).toInt()}%" }}"
+    } ?: latestEval?.let { job ->
+        job.resultSummary ?: when (job.status) {
+            JobStatus.CANCELLED -> "أُلغيت العملية"
+            JobStatus.FAILED -> job.message
+            else -> job.message.takeIf { it.isNotBlank() }
+        }
+    }
+
     LaunchedEffect(active?.id) {
         val id = active?.id ?: return@LaunchedEffect
         vm.trainingRepo.observeDatasets(id).collect { list ->
@@ -37,17 +58,15 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
             else {
                 Text("تقييم استيعاب (كلمات مفتاحية) • تقييم على مجموعة تحقق val • تقييم استرجاع RAG. كل فشل يُسجَّل كنقطة ضعف لتغذية التقطير العلاجي.")
                 Spacer(Modifier.height(8.dp)); Text("أسئلة (سؤال|كلمات_مفتاحية):")
-                OutlinedTextField(qa, { qa = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp), maxLines = 8)
+                OutlinedTextField(qa, { qa = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp), maxLines = 8, enabled = !busy)
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
-                    scope.launch {
-                        busy = true; result = "جارٍ التقييم…"
-                        val qs = qa.lines().filter { it.contains("|") }.map { val (q, k) = it.split("|", limit = 2); EvaluationService.EvalQuestion(q, k.split(",").map { it.trim() }, "general") }
-                        val r = vm.evalService.evalComprehension(active!!.id, qs)
-                        vm.evalService.saveResult(active!!.id, active!!.version, r)
-                        result = "النتيجة: ${r.correct}/${r.total} = ${(r.accuracy * 100).toInt()}% — ${if (r.passed) "نجح" else "لم يجتز"} (${r.failures.size} نقطة ضعف مسجلة)"
-                        busy = false
+                    val model = active ?: return@Button
+                    val qs = qa.lines().filter { it.contains("|") }.map {
+                        val (q, k) = it.split("|", limit = 2)
+                        EvaluationService.EvalQuestion(q, k.split(",").map { it.trim() }, "general")
                     }
+                    vm.evaluateComprehension(model, qs)
                 }, enabled = !busy) { Text("تشغيل اختبار الأسئلة") }
             }
         }
@@ -67,23 +86,29 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
                     StatRow("أمثلة val المعتمدة", "${sel.valCount}")
                     Spacer(Modifier.height(6.dp))
                 }
-                if (!vm.llmFactory.isLoaded()) Text("ملاحظة: تقييم إجابات النموذج يتطلب تحميل النموذج أولاً من ساحة النموذج. تقييم الاسترجاع يعمل بدون تحميل (معجمياً) وبجودة أعلى مع التمثيلات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                if (!vm.isEngineLoaded) Text("ملاحظة: تقييم إجابات النموذج يتطلب تحميل النموذج أولاً من ساحة النموذج. تقييم الاسترجاع يعمل بدون تحميل (معجمياً) وبجودة أعلى مع التمثيلات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     Button(onClick = {
                         val model = active ?: return@Button
                         val dsId = selectedDsId ?: return@Button
-                        busy = true; result = "جارٍ تقييم النموذج على val…"
-                        vm.evaluateDataset(model, dsId, retrievalOnly = false) { msg -> result = msg; busy = false }
+                        vm.evaluateDataset(model, dsId, retrievalOnly = false)
                     }, enabled = !busy && selectedDsId != null, modifier = Modifier.padding(end = 6.dp)) { Text("تقييم النموذج على val") }
                     OutlinedButton(onClick = {
                         val model = active ?: return@OutlinedButton
                         val dsId = selectedDsId ?: return@OutlinedButton
-                        busy = true; result = "جارٍ تقييم الاسترجاع…"
-                        vm.evaluateDataset(model, dsId, retrievalOnly = true) { msg -> result = msg; busy = false }
+                        vm.evaluateDataset(model, dsId, retrievalOnly = true)
                     }, enabled = !busy && selectedDsId != null) { Text("تقييم استرجاع RAG") }
                 }
-                result?.let { Spacer(Modifier.height(6.dp)); Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
+                activeEval?.progress?.let { p ->
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(progress = { p.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                }
+                resultText?.let {
+                    Spacer(Modifier.height(6.dp))
+                    val color = if (latestEval?.status == JobStatus.FAILED && activeEval == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    Text(it, color = color, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -103,6 +128,36 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
                     }
                 }
             }
+        }
+        if (evalJobs.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            SectionCard(title = "سجل مهام التقييم") {
+                evalJobs.take(10).forEach { job -> EvalJobRow(job) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvalJobRow(job: JobState) {
+    val statusLabel = when (job.status) {
+        JobStatus.QUEUED -> "في الانتظار"
+        JobStatus.RUNNING -> "قيد التنفيذ"
+        JobStatus.CANCELLING -> "جارٍ الإلغاء"
+        JobStatus.COMPLETED -> "مكتملة"
+        JobStatus.FAILED -> "فشلت"
+        JobStatus.CANCELLED -> "ملغاة"
+    }
+    val color = when (job.status) {
+        JobStatus.COMPLETED -> MaterialTheme.colorScheme.primary
+        JobStatus.FAILED -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.outline
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text("${job.kind.labelAr} — $statusLabel", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, color = color)
+        val line = job.resultSummary ?: job.error ?: job.message
+        if (line.isNotBlank() && line != job.kind.labelAr) {
+            Text(line.take(300), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

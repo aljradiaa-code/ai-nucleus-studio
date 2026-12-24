@@ -1,29 +1,29 @@
 package com.ainucleus.studio.ui
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ainucleus.studio.AIApplication
+import com.ainucleus.studio.core.inference.InferencePriority
+import com.ainucleus.studio.core.jobs.JobKind
+import com.ainucleus.studio.core.jobs.JobManager
+import com.ainucleus.studio.core.jobs.JobStartResult
+import com.ainucleus.studio.core.jobs.JobState
 import com.ainucleus.studio.data.db.entity.ModelEntity
-import com.ainucleus.studio.data.evolution.EvolutionRepository
 import com.ainucleus.studio.data.eval.EvaluationService
-import com.ainucleus.studio.data.knowledge.KnowledgeRepository
-import com.ainucleus.studio.data.model.ModelRepository
 import com.ainucleus.studio.data.rag.RagService
-import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.data.settings.SpecializationProfile
-import com.ainucleus.studio.data.teacher.TeacherService
 import com.ainucleus.studio.data.training.DistillationService
-import com.ainucleus.studio.data.training.TrainingRepository
 import com.ainucleus.studio.data.trading.*
-import com.ainucleus.studio.engine.LlmEngineFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,40 +31,66 @@ import kotlinx.coroutines.withContext
 data class ChatMessage(val role: String, val content: String, val ts: Long = System.currentTimeMillis(), val usedRag: Boolean = false)
 
 class AppViewModel(private val app: AIApplication) : ViewModel() {
-    val modelRepo = ModelRepository(app)
-    val knowledgeRepo = KnowledgeRepository(app)
-    val trainingRepo = TrainingRepository(app)
-    val evolutionRepo = EvolutionRepository(app)
-    val settings = app.settings
-    val llmFactory = app.llmFactory
-    private val teacher = TeacherService(app, settings)
-    val ragService = RagService(app, llmFactory.get(), settings)
-    val evalService = EvaluationService(app, llmFactory.get(), settings)
-    val teacherService get() = teacher
-    val distillationService = DistillationService(app, teacher, ragService, llmFactory, settings)
-    val tradingRepo = TradingRepository(app, llmFactory.get())
+    private val container = app.container
+    val modelRepo = container.modelRepo
+    val knowledgeRepo = container.knowledgeRepo
+    val trainingRepo = container.trainingRepo
+    val evolutionRepo = container.evolutionRepo
+    val settings = container.settings
+    val ragService = container.ragService
+    val evalService = container.evalService
+    val teacherService = container.teacher
+    val distillationService = container.distillationService
+    val tradingRepo = container.tradingRepo
+
+    private val inference = container.inference
+    private val jobManager = container.jobManager
+
+    /** حالة كل المهام النشطة والمنتهية (آخر 50 منتهية) — مصدر الحقيقة للشاشات. */
+    val jobs: StateFlow<Map<String, JobState>> = jobManager.jobs
+
+    /** قياسات بوابة الاستدلال (انتظار/تنفيذ) — للاستخدام في التشخيص لاحقًا. */
+    val inferenceMetrics = inference.metrics
+
+    val isEngineLoaded: Boolean get() = inference.isLoaded
+    val engineBackendName: String get() = inference.backendName
+    val engineMemoryMB: Long get() = inference.memoryMB
 
     // ===== مختبر التدريب v3: التقطير + التقييم على val =====
     private val _distillationProgress = MutableStateFlow<DistillationService.Progress?>(null)
     val distillationProgress: StateFlow<DistillationService.Progress?> = _distillationProgress.asStateFlow()
     private val _distillationResult = MutableStateFlow<String?>(null)
     val distillationResult: StateFlow<String?> = _distillationResult.asStateFlow()
-    private var distillJob: Job? = null
 
-    fun startDistillation(request: DistillationService.Request) {
-        if (distillJob?.isActive == true) return
+    fun startDistillation(request: DistillationService.Request): JobStartResult {
+        if (jobManager.activeJob(JobKind.DISTILLATION) != null) {
+            return JobStartResult.AlreadyActive(jobManager.activeJob(JobKind.DISTILLATION)!!)
+        }
         _distillationResult.value = null
-        distillJob = viewModelScope.launch {
+        return jobManager.start(JobKind.DISTILLATION, "جارٍ تجهيز التقطير…") {
             try {
-                val r = distillationService.distill(request) { p -> _distillationProgress.value = p }
-                _distillationResult.value = r.fold(
+                val r = distillationService.distill(request) { p ->
+                    _distillationProgress.value = p
+                    update(
+                        progress = if (p.total > 0) p.done.toFloat() / p.total else null,
+                        message = p.stage + if (p.total > 0) " (${p.done}/${p.total})" else ""
+                    )
+                }
+                r.fold(
                     onSuccess = { s ->
-                        "تم إنشاء مجموعة #${s.datasetId}: مقبول ${s.accepted} (مرفوض ${s.rejected}) — train ${s.train} / val ${s.valCount} — متوسط الجودة ${"%.2f".format(s.avgQuality)}"
+                        val msg = "تم إنشاء مجموعة #${s.datasetId}: مقبول ${s.accepted} (مرفوض ${s.rejected}) — train ${s.train} / val ${s.valCount} — متوسط الجودة ${"%.2f".format(s.avgQuality)}"
+                        _distillationResult.value = msg
+                        msg
                     },
-                    onFailure = { "فشل: ${it.message}" }
+                    onFailure = { e ->
+                        val msg = "فشل: ${e.message}"
+                        _distillationResult.value = msg
+                        throw e
+                    }
                 )
             } catch (ce: CancellationException) {
                 _distillationResult.value = "أُلغيت العملية"
+                _distillationProgress.value = _distillationProgress.value?.copy(running = false)
                 throw ce
             } finally {
                 _distillationProgress.value = _distillationProgress.value?.copy(running = false)
@@ -72,9 +98,7 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         }
     }
 
-    fun cancelDistillation() {
-        distillJob?.cancel()
-    }
+    fun cancelDistillation(): Boolean = jobManager.cancelActive(JobKind.DISTILLATION)
 
     fun clearDistillationStatus() {
         if (_distillationProgress.value?.running != true) {
@@ -83,33 +107,83 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         }
     }
 
-    /** تقييم نموذج على مجموعة تحقق (val) أو تقييم استرجاع RAG وربط النتائج بنقاط الضعف */
-    fun evaluateDataset(model: ModelEntity, datasetId: Long, retrievalOnly: Boolean, onDone: (String) -> Unit) = viewModelScope.launch {
-        try {
-            if (!retrievalOnly && !llmFactory.isLoaded()) {
-                onDone("حمّل النموذج أولاً من ساحة النموذج لإجراء التقييم.")
-                return@launch
-            }
-            onDone("جارٍ التقييم…")
-            val r = withContext(Dispatchers.IO) {
-                if (retrievalOnly) evalService.evalRetrieval(model.id, datasetId, ragService)
-                else evalService.evalDataset(model.id, datasetId)
-            }
+    // ===== التقييم عبر JobManager (استيعاب / val / استرجاع RAG) =====
+
+    private suspend fun runEvaluation(
+        ctx: JobManager.JobContext,
+        model: ModelEntity,
+        datasetId: Long,
+        retrievalOnly: Boolean
+    ): String {
+        if (!retrievalOnly && !inference.isLoaded) {
+            throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج لإجراء التقييم.")
+        }
+        val startMsg = if (retrievalOnly) "جارٍ تقييم الاسترجاع…" else "جارٍ تقييم النموذج على val…"
+        ctx.update(progress = 0f, message = startMsg)
+        val onProgress: (Int, Int) -> Unit = { done, total ->
+            ctx.update(
+                progress = if (total > 0) done.toFloat() / total else null,
+                message = "السؤال $done/$total"
+            )
+        }
+        val r = if (retrievalOnly) {
+            evalService.evalRetrieval(model.id, datasetId, ragService, onProgress = onProgress)
+        } else {
+            evalService.evalDataset(model.id, datasetId, onProgress = onProgress)
+        }
+        if (r.total > 0) {
+            val type = if (retrievalOnly) "retrieval" else "dataset_val"
+            evalService.saveResult(model.id, model.version, r, type)
+            evolutionRepo.log(
+                model.id, "eval_$type", if (retrievalOnly) "تقييم استرجاع RAG" else "تقييم على مجموعة التحقق",
+                "النتيجة: ${r.correct}/${r.total} = ${(r.accuracy * 100).toInt()}%${if (r.failures.isNotEmpty()) " — ${r.failures.size} نقطة ضعف مسجلة" else ""}${r.note?.let { " — $it" } ?: ""}",
+                severity = if (r.passed) "success" else "warning"
+            )
+        }
+        return buildEvalMessage(r)
+    }
+
+    private fun buildEvalMessage(r: EvaluationService.EvalResult): String {
+        return if (r.total == 0) (r.note ?: "لا توجد أمثلة تحقق")
+        else "النتيجة: ${r.correct}/${r.total} = ${(r.accuracy * 100).toInt()}% — " +
+            "${if (r.passed) "نجح وفق بوابة الجودة (${(settings.minAccuracyGate * 100).toInt()}%)" else "لم يجتز بوابة الجودة (${(settings.minAccuracyGate * 100).toInt()}%)"}" +
+            (r.note?.let { "\n$it" } ?: "") +
+            (if (r.failures.isNotEmpty()) "\nسُجّلت ${r.failures.size} نقطة ضعف — استخدم «تقطير علاجي» في مختبر التدريب." else "")
+    }
+
+    /** تقييم نموذج على مجموعة تحقق (val) أو تقييم استرجاع RAG عبر مهمة مركزية. */
+    fun evaluateDataset(model: ModelEntity, datasetId: Long, retrievalOnly: Boolean): JobStartResult {
+        val kind = if (retrievalOnly) JobKind.EVAL_RETRIEVAL else JobKind.EVAL_VAL
+        val initial = if (retrievalOnly) "جارٍ تقييم الاسترجاع…" else "جارٍ تقييم النموذج على val…"
+        return jobManager.start(kind, initial) {
+            runEvaluation(this, model, datasetId, retrievalOnly)
+        }
+    }
+
+    /** تقييم الاستيعاب بأسئلة يحددها المستخدم عبر مهمة مركزية. */
+    fun evaluateComprehension(model: ModelEntity, questions: List<EvaluationService.EvalQuestion>): JobStartResult {
+        return jobManager.start(JobKind.EVAL_COMPREHENSION, "جارٍ تقييم الاستيعاب…") {
+            if (questions.isEmpty()) throw IllegalArgumentException("أضف سؤالاً واحداً على الأقل بالصيغة: سؤال|كلمات_مفتاحية")
+            if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج لإجراء التقييم.")
+            update(progress = 0f, message = "جارٍ تقييم الاستيعاب…")
+            val r = evalService.evalComprehension(
+                model.id, questions,
+                onProgress = { done, total ->
+                    update(
+                        progress = if (total > 0) done.toFloat() / total else null,
+                        message = "السؤال $done/$total"
+                    )
+                }
+            )
             if (r.total > 0) {
-                val type = if (retrievalOnly) "retrieval" else "dataset_val"
-                evalService.saveResult(model.id, model.version, r, type)
+                evalService.saveResult(model.id, model.version, r, "comprehension")
                 evolutionRepo.log(
-                    model.id, "eval_$type", if (retrievalOnly) "تقييم استرجاع RAG" else "تقييم على مجموعة التحقق",
-                    "النتيجة: ${r.correct}/${r.total} = ${(r.accuracy * 100).toInt()}%${if (r.failures.isNotEmpty()) " — ${r.failures.size} نقطة ضعف مسجلة" else ""}${r.note?.let { " — $it" } ?: ""}",
+                    model.id, "eval_comprehension", "تقييم استيعاب",
+                    "النتيجة: ${r.correct}/${r.total} = ${(r.accuracy * 100).toInt()}%${if (r.failures.isNotEmpty()) " — ${r.failures.size} نقطة ضعف مسجلة" else ""}",
                     severity = if (r.passed) "success" else "warning"
                 )
             }
-            val msg = if (r.total == 0) (r.note ?: "لا توجد أمثلة تحقق")
-            else "النتيجة: ${r.correct}/${r.total} = ${(r.accuracy * 100).toInt()}% — ${if (r.passed) "نجح وفق بوابة الجودة (${(settings.minAccuracyGate * 100).toInt()}%)" else "لم يجتز بوابة الجودة (${(settings.minAccuracyGate * 100).toInt()}%)"}" +
-                (r.note?.let { "\n$it" } ?: "") + (if (r.failures.isNotEmpty()) "\nسُجّلت ${r.failures.size} نقطة ضعف — استخدم «تقطير علاجي» في مختبر التدريب." else "")
-            onDone(msg)
-        } catch (e: Exception) {
-            onDone("فشل التقييم: ${e.message}")
+            buildEvalMessage(r)
         }
     }
 
@@ -126,8 +200,10 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
 
-    private val _isGenerating = MutableStateFlow(false)
-    val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
+    /** مشتقة من JobManager: لا توجد حالة توليد محلية منفصلة. */
+    val isGenerating: StateFlow<Boolean> = jobManager.jobs
+        .map { map -> map.values.any { it.kind == JobKind.CHAT_GENERATION && it.isActive } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _specialization = MutableStateFlow<SpecializationProfile?>(null)
     val specialization: StateFlow<SpecializationProfile?> = _specialization.asStateFlow()
@@ -148,7 +224,7 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     fun observeDownload(id: Long) = modelRepo.observeDownload(id)
 
     /**
-     * يحمل النموذج في خيط خلفي. يعرض حالة التحميل للمستخدم.
+     * يحمل النموذج عبر بوابة الاستدلال (أولوية CONTROL) في خيط خلفي.
      * لا يسمح بالتحميل المتزامن لنموذجين.
      */
     fun loadModel(model: ModelEntity) = viewModelScope.launch {
@@ -161,14 +237,14 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         _isLoadingModel.value = true
         _engineStatus.value = "جارٍ تحميل النموذج… (${model.name})"
         try {
-            val ok = withContext(Dispatchers.IO) {
-                llmFactory.get().load(model.filePath, settings.contextLength, settings.threadCount)
-            }
+            val ok = inference.load(model.filePath, settings.contextLength, settings.threadCount)
             if (ok) {
-                _engineStatus.value = "محرك: ${llmFactory.get().backendName} | ذاكرة: ${llmFactory.get().memoryMB}MB"
+                _engineStatus.value = "محرك: ${inference.backendName} | ذاكرة: ${inference.memoryMB}MB"
             } else {
                 _engineStatus.value = "فشل التحميل — تأكد من أن الملف بصيغة GGUF صحيحة"
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Throwable) {
             _engineStatus.value = "خطأ: ${e.message}"
         } finally {
@@ -177,74 +253,87 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     }
 
     fun refreshEngineStatus() {
-        if (llmFactory.isLoaded()) {
-            _engineStatus.value = "محرك: ${llmFactory.get().backendName} | ذاكرة: ${llmFactory.get().memoryMB}MB"
+        if (inference.isLoaded) {
+            _engineStatus.value = "محرك: ${inference.backendName} | ذاكرة: ${inference.memoryMB}MB"
         }
     }
 
-    fun unloadModel() { llmFactory.unloadIfLoaded(); _engineStatus.value = "غير محمّل" }
+    fun unloadModel() = viewModelScope.launch {
+        if (_isLoadingModel.value) {
+            _engineStatus.value = "انتظر انتهاء تحميل النموذج أولاً"
+            return@launch
+        }
+        try {
+            _engineStatus.value = "جارٍ إلغاء تحميل النموذج…"
+            inference.unload()
+            _engineStatus.value = "غير محمّل"
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            _engineStatus.value = "خطأ: ${e.message}"
+        }
+    }
 
+    /**
+     * المحادثة تمر عبر JobManager (نوع CHAT_GENERATION) وبوابة الاستدلال بأولوية CHAT.
+     * الضغط المزدوج لا يبدأ إلا مهمة واحدة، والتحميل التلقائي للنموذج يتم بنفس الأولوية العالية.
+     */
     fun sendChat(message: String, useRag: Boolean) {
-        if (_isGenerating.value) return
-        viewModelScope.launch {
-            _isGenerating.value = true
+        if (message.isBlank()) return
+        jobManager.start(JobKind.CHAT_GENERATION, "جارٍ تجهيز الرد…") {
             _chatMessages.value = _chatMessages.value + ChatMessage("user", message, System.currentTimeMillis())
-            val model = modelRepo.getActive()
-            if (model == null) {
-                _chatMessages.value = _chatMessages.value + ChatMessage("assistant", "لا يوجد نموذج نشط. فعّل نموذجاً من ساحة النموذج أولاً.", System.currentTimeMillis())
-                _isGenerating.value = false
-                return@launch
-            }
-
             try {
-                // إذا لم يكن المحرك محمّلاً، حمّله الآن — مع انتظار النتيجة
-                if (!llmFactory.isLoaded()) {
+                val model = modelRepo.getActive()
+                    ?: throw IllegalStateException("لا يوجد نموذج نشط. فعّل نموذجاً من ساحة النموذج أولاً.")
+
+                // إذا لم يكن المحرك محمّلاً، حمّله الآن عبر البوابة ذات الأولوية العليا
+                if (!inference.isLoaded) {
                     if (model.filePath.isBlank()) {
-                        _chatMessages.value = _chatMessages.value + ChatMessage("assistant", "ملف النموذج غير موجود. ارفع النموذج أو نزّله من المكتبة.", System.currentTimeMillis())
-                        _isGenerating.value = false
-                        return@launch
+                        throw IllegalStateException("ملف النموذج غير موجود. ارفع النموذج أو نزّله من المكتبة.")
                     }
-                    model.let { m ->
-                        val memMsg = checkMemoryBeforeLoad(m)
-                        if (memMsg != null) {
-                            _chatMessages.value = _chatMessages.value + ChatMessage("assistant", memMsg, System.currentTimeMillis())
-                            _isGenerating.value = false
-                            return@launch
-                        }
-                    }
+                    checkMemoryBeforeLoad(model)?.let { throw IllegalStateException(it) }
+                    update(message = "جارٍ تحميل النموذج…")
                     _engineStatus.value = "جارٍ تحميل النموذج…"
                     _isLoadingModel.value = true
-                    val loaded = withContext(Dispatchers.IO) {
-                        llmFactory.get().load(model.filePath, settings.contextLength, settings.threadCount)
+                    val loaded = try {
+                        inference.load(model.filePath, settings.contextLength, settings.threadCount)
+                    } finally {
+                        _isLoadingModel.value = false
                     }
-                    _isLoadingModel.value = false
                     if (!loaded) {
-                        _chatMessages.value = _chatMessages.value + ChatMessage("assistant", "فشل تحميل النموذج.\n\nأسباب محتملة:\n• الملف ليس بصيغة GGUF صحيحة\n• ذاكرة الهاتف غير كافية\n• الملف تالف\n\nجرّب نموذجاً أصغر مثل Qwen2.5-0.5B.", System.currentTimeMillis())
                         _engineStatus.value = "فشل التحميل"
-                        _isGenerating.value = false
-                        return@launch
+                        throw IllegalStateException(
+                            "فشل تحميل النموذج.\n\nأسباب محتملة:\n• الملف ليس بصيغة GGUF صحيحة\n• ذاكرة الهاتف غير كافية\n• الملف تالف\n\nجرّب نموذجاً أصغر مثل Qwen2.5-0.5B."
+                        )
                     }
-                    _engineStatus.value = "محرك: ${llmFactory.get().backendName}"
+                    _engineStatus.value = "محرك: ${inference.backendName}"
                 }
 
+                update(message = "جارٍ توليد الرد…")
                 // التوليد — بمحادثة منظمة (قالب ChatML من GGUF) مع سجل الرسائل
-                val result = withContext(Dispatchers.IO) {
-                    if (useRag) {
-                        ragService.answerWithSources(model.id, message)
-                    } else {
-                        // سجل المحادثة ينتهي برسالة المستخدم الحالية (أضيفت أعلاه) — نأخذ آخر 7 أدوار
-                        val msgs = _chatMessages.value.takeLast(7)
-                            .map { (if (it.role == "assistant") "assistant" else "user") to it.content }
-                        val ans = llmFactory.get().chat(msgs, maxTokens = 256, temperature = settings.temperature)
-                        RagService.AnswerWithSources(ans, emptyList(), false)
-                    }
+                val result = if (useRag) {
+                    ragService.answerWithSources(model.id, message)
+                } else {
+                    // سجل المحادثة ينتهي برسالة المستخدم الحالية (أضيفت أعلاه) — نأخذ آخر 7 أدوار
+                    val msgs = _chatMessages.value.takeLast(7)
+                        .map { (if (it.role == "assistant") "assistant" else "user") to it.content }
+                    val ans = inference.chat(
+                        msgs,
+                        maxTokens = 256,
+                        temperature = settings.temperature,
+                        priority = InferencePriority.CHAT
+                    )
+                    RagService.AnswerWithSources(ans, emptyList(), false)
                 }
                 val sourceText = if (result.sources.isNotEmpty()) "\n\nالمصادر:\n" + result.sources.joinToString("\n") { "• ${it.documentName} — صفحة ${it.pageNumber}" } else ""
                 _chatMessages.value = _chatMessages.value + ChatMessage("assistant", result.answer + sourceText, System.currentTimeMillis(), result.usedRag)
+                "تم توليد الرد (${result.answer.length} حرف)"
+            } catch (ce: CancellationException) {
+                _chatMessages.value = _chatMessages.value + ChatMessage("assistant", "أُلغيت العملية", System.currentTimeMillis())
+                throw ce
             } catch (e: Throwable) {
                 _chatMessages.value = _chatMessages.value + ChatMessage("assistant", "خطأ: ${e.message}", System.currentTimeMillis())
-            } finally {
-                _isGenerating.value = false
+                throw e
             }
         }
     }
@@ -281,11 +370,28 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     private val _ragIndexProgress = MutableStateFlow<RagService.IndexProgress?>(null)
     val ragIndexProgress: StateFlow<RagService.IndexProgress?> = _ragIndexProgress.asStateFlow()
 
-    fun indexRag(model: ModelEntity) = viewModelScope.launch {
-        _ragIndexProgress.value = RagService.IndexProgress(0, -1, 0) // -1 = جارٍ العد
-        val result = ragService.indexAll(model.id) { p -> _ragIndexProgress.value = p }
-        _ragIndexProgress.value = result
-        loadKnowledgeStats(model.id)
+    fun indexRag(model: ModelEntity): JobStartResult {
+        val active = jobManager.activeJob(JobKind.KNOWLEDGE_INDEXING)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        return jobManager.start(JobKind.KNOWLEDGE_INDEXING, "جارٍ فهرسة المعرفة…") {
+            _ragIndexProgress.value = RagService.IndexProgress(0, -1, 0) // -1 = جارٍ العد
+            try {
+                if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً حتى تستطيع بناء الفهرس.")
+                val result = ragService.indexAll(model.id) { p ->
+                    _ragIndexProgress.value = p
+                    update(
+                        progress = if (p.total > 0) p.done.toFloat() / p.total else null,
+                        message = "فهرسة المعرفة: ${p.done}/${p.total}" + if (p.failed > 0) " (فشل ${p.failed})" else ""
+                    )
+                }
+                _ragIndexProgress.value = result
+                loadKnowledgeStats(model.id)
+                "فُهرست ${result.done} من ${result.total} مقطعاً" + if (result.failed > 0) " (فشل ${result.failed})" else ""
+            } catch (ce: CancellationException) {
+                _ragIndexProgress.value = null
+                throw ce
+            }
+        }
     }
 
     // ===== التحقق من المعرفة المُتعلَّمة (دليل أن النموذج «تلقى» البيانات) =====
@@ -334,6 +440,8 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
                     hasEmbedding = !c.embedding.isNullOrBlank()
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Throwable) {
             _retrievalTest.value = emptyList()
         } finally {
@@ -342,12 +450,12 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     }
 
     /** استيراد مستند ثم فهرسته فوراً — التعلم المحلي من الملفات */
-    fun importAndIndex(model: ModelEntity, uri: android.net.Uri, fileName: String, onDone: (String) -> Unit) = viewModelScope.launch {
+    fun importAndIndex(model: ModelEntity, uri: Uri, fileName: String, onDone: (String) -> Unit) = viewModelScope.launch {
         try {
             val docId = knowledgeRepo.importDocument(model.id, uri, fileName)
             val chunks = knowledgeRepo.getChunks(model.id).size
             var msg = "تم استيراد $fileName\nالمقاطع: $chunks"
-            if (llmFactory.isLoaded()) {
+            if (inference.isLoaded) {
                 val p = ragService.indexAll(model.id) { pr -> _ragIndexProgress.value = pr }
                 msg += "\nفُهرست ${p.done} مقطعاً في ذاكرة النموذج" + if (p.failed > 0) " (فشل ${p.failed})" else ""
             } else {
@@ -356,6 +464,8 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
             evolutionRepo.log(model.id, "knowledge_index", "تغذية معرفية محلية", "$fileName → $chunks مقطعاً")
             loadKnowledgeStats(model.id)
             onDone(msg)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Throwable) {
             onDone("فشل الاستيراد: ${e.message}")
         }
@@ -366,8 +476,63 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
 
     fun connectWebSocket(symbol: String, timeframe: Timeframe) = tradingRepo.connectWebSocket(symbol, timeframe)
     fun disconnectWebSocket() = tradingRepo.disconnectWebSocket()
-    fun startBacktest(candles: Map<Timeframe, List<Candle>>, modelId: Long, symbol: String) = viewModelScope.launch { tradingRepo.startBacktest(candles, modelId, symbol) }
-    fun stopBacktest() = tradingRepo.stopBacktest()
+
+    // ===== الباكتيست عبر JobManager =====
+
+    private suspend fun runBacktestJob(
+        ctx: JobManager.JobContext,
+        candlesByTimeframe: Map<Timeframe, List<Candle>>,
+        modelId: Long,
+        symbol: String
+    ): String {
+        if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج.")
+        if (candlesByTimeframe.isEmpty()) throw IllegalArgumentException("لا توجد شموع لتشغيل الباكتيست. ارفع ملفات CSV أولاً.")
+        ctx.update(progress = 0f, message = "بدء الباكتيست…")
+        val result = tradingRepo.startBacktest(candlesByTimeframe, modelId, symbol) { cur, total, _ ->
+            ctx.update(
+                progress = if (total > 0) (cur + 1).toFloat() / total else 0f,
+                message = "تحليل الشموع: ${cur + 1}/$total"
+            )
+        }
+        return "اكتمل الباكتيست: ${result.totalTrades} صفقة — PnL ${"%.2f".format(result.totalPnl)} — الرصيد ${"%.2f".format(result.finalBalance)}"
+    }
+
+    /** يقرأ ملفات CSV داخل المهمة ثم يشغّل الباكتيست — كل شيء قابل للإلغاء والتقدم. */
+    fun startBacktestFromUris(uris: Map<Timeframe, Uri>, modelId: Long, symbol: String): JobStartResult {
+        val active = jobManager.activeJob(JobKind.BACKTEST)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        return jobManager.start(JobKind.BACKTEST, "جارٍ قراءة ملفات CSV…") {
+            if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج.")
+            if (uris.isEmpty()) throw IllegalArgumentException("ارفع ملفات CSV أولاً.")
+            update(progress = 0f, message = "جارٍ قراءة ملفات CSV…")
+            val reader = CsvReader()
+            val candles = withContext(Dispatchers.IO) {
+                val map = mutableMapOf<Timeframe, List<Candle>>()
+                for ((tf, uri) in uris) {
+                    ensureActive()
+                    val cs = reader.readCandles(uri, app)
+                    if (cs.isNotEmpty()) map[tf] = cs
+                }
+                map
+            }
+            if (candles.isEmpty()) throw IllegalArgumentException("تعذّر قراءة أي شموع من الملفات المرفوعة. تأكد من بنية CSV.")
+            runBacktestJob(this, candles, modelId, symbol)
+        }
+    }
+
+    /** نسخة مباشرة تستقبل الشموع جاهزة (للاختبارات أو الاستدعاء البرمجي). */
+    fun startBacktest(candles: Map<Timeframe, List<Candle>>, modelId: Long, symbol: String): JobStartResult {
+        val active = jobManager.activeJob(JobKind.BACKTEST)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        return jobManager.start(JobKind.BACKTEST, "بدء الباكتيست…") {
+            runBacktestJob(this, candles, modelId, symbol)
+        }
+    }
+
+    fun stopBacktest(): Boolean = jobManager.cancelActive(JobKind.BACKTEST)
+    fun cancelJob(jobId: String): Boolean = jobManager.cancel(jobId)
+    fun activeJob(kind: JobKind): JobState? = jobManager.activeJob(kind)
+
     fun loadPortfolio(modelId: Long) = viewModelScope.launch { tradingRepo.loadPortfolio(modelId) }
 
     // ===== التنفيذ الذاتي + حلقة التعلم الدائرية =====
@@ -378,7 +543,7 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     fun setAutoTrading(enabled: Boolean) = viewModelScope.launch {
         val modelId = activeModel.value?.id ?: modelRepo.getActive()?.id ?: -1L
         if (enabled && modelId < 0) { _autoTradeError.value = "فعّل نموذجاً أولاً" ; return@launch }
-        if (enabled && !llmFactory.isLoaded()) { _autoTradeError.value = "حمّل المحرك أولاً من ساحة النموذج"; return@launch }
+        if (enabled && !inference.isLoaded) { _autoTradeError.value = "حمّل المحرك أولاً من ساحة النموذج"; return@launch }
         _autoTradeError.value = null
         tradingRepo.setAutoTrading(enabled, modelId)
         if (enabled) {

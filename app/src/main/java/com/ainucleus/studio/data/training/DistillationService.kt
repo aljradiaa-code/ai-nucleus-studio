@@ -2,6 +2,8 @@ package com.ainucleus.studio.data.training
 
 import android.util.Log
 import com.ainucleus.studio.AIApplication
+import com.ainucleus.studio.core.inference.InferenceGateway
+import com.ainucleus.studio.core.inference.InferencePriority
 import com.ainucleus.studio.data.db.entity.ChunkEntity
 import com.ainucleus.studio.data.db.entity.DatasetEntity
 import com.ainucleus.studio.data.db.entity.EvolutionLogEntity
@@ -11,9 +13,10 @@ import com.ainucleus.studio.data.rag.RagService
 import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.data.settings.SpecializationProfile
 import com.ainucleus.studio.data.teacher.TeacherService
-import com.ainucleus.studio.engine.LlmEngineFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,7 +37,7 @@ class DistillationService(
     private val app: AIApplication,
     private val teacher: TeacherService,
     private val rag: RagService,
-    private val llmFactory: LlmEngineFactory,
+    private val gateway: InferenceGateway,
     private val settings: SettingsRepository
 ) {
     enum class Mode { KNOWLEDGE_GROUNDED, WEAKNESS_DRIVEN, TOPIC }
@@ -106,12 +109,12 @@ class DistillationService(
             if (!request.useLocalTeacher && settings.teacherApiKey.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("مفتاح API للمعلم غير مُعد. أضفه من شاشة المعلّم، أو فعّل «المعلم المحلي» بعد تحميل النموذج."))
             }
-            if (request.useLocalTeacher && !llmFactory.isLoaded()) {
+            if (request.useLocalTeacher && !gateway.isLoaded) {
                 return@withContext Result.failure(IllegalStateException("المعلم المحلي غير محمّل. حمّل النموذج من ساحة النموذج أولاً أو استخدم معلم API."))
             }
 
             val system = DistillPrompts.systemPrompt(request.profile)
-            val teacherName = if (request.useLocalTeacher) "local:${llmFactory.get().backendName}" else settings.teacherModel
+            val teacherName = if (request.useLocalTeacher) "local:${gateway.backendName}" else settings.teacherModel
             val existingPrompts = mutableListOf<String>()
             val seenResponses = mutableSetOf<String>()
             val examples = mutableListOf<TrainingExampleEntity>()
@@ -119,6 +122,7 @@ class DistillationService(
             val totalUnits = units.size
 
             for ((idx, unit) in units.withIndex()) {
+                currentCoroutineContext().ensureActive()
                 if (acceptedCount >= target) break
                 val remaining = target - acceptedCount
                 val askCount = min(perUnit, max(1, remaining))
@@ -150,7 +154,12 @@ class DistillationService(
 
                 val raw = try {
                     if (request.useLocalTeacher) {
-                        llmFactory.get().chat(listOf("system" to system, "user" to userPrompt), maxTokens = 512, temperature = 0.5f)
+                        gateway.chat(
+                            listOf("system" to system, "user" to userPrompt),
+                            maxTokens = 512,
+                            temperature = 0.5f,
+                            priority = InferencePriority.DISTILLATION
+                        )
                     } else {
                         teacher.chat(
                             listOf(TeacherService.ChatMessage("system", system), TeacherService.ChatMessage("user", userPrompt)),
@@ -286,7 +295,7 @@ class DistillationService(
             refreshCounts(dsId, "ready")
 
             for (wid in resolvedWeaknessIds) {
-                try { app.database.evolutionDao().setWeaknessStatus(wid, "trained") } catch (_: Exception) {}
+                try { app.database.evolutionDao().setWeaknessStatus(wid, "trained") } catch (ce: kotlinx.coroutines.CancellationException) { throw ce } catch (_: Exception) {}
             }
             val avgQuality = withDs.map { it.qualityScore }.average().toFloat()
             val trainC = dao.countTrain(dsId)
@@ -323,8 +332,10 @@ class DistillationService(
         if (topic.isNotBlank()) {
             // 1) استرجاع RAG (يعمل مع التمثيلات أو معجمياً)
             try {
-                val hits = rag.retrieve(request.modelId, topic, topK = min(chunks.size, max(needed, 5)))
+                val hits = rag.retrieve(request.modelId, topic, topK = min(chunks.size, max(needed, 5)), priority = InferencePriority.DISTILLATION)
                 for (c in hits.chunks) if (c.content.trim().length >= 120) ordered[c.id] = c
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) { Log.w(TAG, "rag retrieve failed: ${e.message}") }
             // 2) دعم بالكلمات المفتاحية ثم المتبقي
             val topicTokens = ArabicText.tokens(topic).toSet()
@@ -371,7 +382,9 @@ class DistillationService(
             if (out.size >= target) break
             val query = w.sampleQuestion ?: w.description
             val context = try {
-                rag.retrieve(request.modelId, query, topK = 3).chunks.joinToString("\n\n") { it.content }
+                rag.retrieve(request.modelId, query, topK = 3, priority = InferencePriority.DISTILLATION).chunks.joinToString("\n\n") { it.content }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (_: Exception) { "" }
             out.add(WorkUnit(prompt = context, category = w.category.ifBlank { "تداول" }, weakness = w))
         }

@@ -1,7 +1,9 @@
 package com.ainucleus.studio.data.trading
 
+import com.ainucleus.studio.core.inference.InferenceGateway
+import com.ainucleus.studio.core.inference.InferencePriority
 import com.ainucleus.studio.data.tools.ToolRegistry
-import com.ainucleus.studio.engine.LlmEngine
+import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -26,7 +28,7 @@ class HierarchicalContextBuilder {
     }
 }
 
-class ReActEngine(private val llm: LlmEngine) {
+class ReActEngine(private val gateway: InferenceGateway) {
     data class ReasoningResult(
         val decision: TradeDirection,
         val confidence: Float,
@@ -35,18 +37,25 @@ class ReActEngine(private val llm: LlmEngine) {
         val toolsUsed: List<String>
     )
 
-    suspend fun runReasoningLoop(context: String, toolsDesc: String, lessons: List<String>): ReasoningResult {
+    suspend fun runReasoningLoop(
+        context: String,
+        toolsDesc: String,
+        lessons: List<String>,
+        priority: InferencePriority = InferencePriority.BACKTEST
+    ): ReasoningResult {
         val prompt = buildPrompt(context, toolsDesc, lessons)
         val sb = StringBuilder()
         try {
             // عبر قالب المحادثة — نماذج Instruct لا تتبع التعليمات بدون قالب
-            sb.append(llm.chat(
+            sb.append(gateway.chat(
                 listOf(
                     "system" to "أنت محلل تداول آلي. تلتزم بصيغة الإخراج المطلوبة حرفياً. تقرر بدقة بناءً على البيانات فقط.",
                     "user" to prompt
                 ),
-                maxTokens = 200, temperature = 0.2f
+                maxTokens = 200, temperature = 0.2f, priority = priority
             ))
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {}
         val answer = sb.toString().ifBlank { "FLAT|0.0|لا يوجد رد" }
         val decision = parseDecision(answer)

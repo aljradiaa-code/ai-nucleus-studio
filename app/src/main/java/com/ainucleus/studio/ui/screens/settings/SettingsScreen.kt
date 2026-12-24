@@ -72,7 +72,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "معلومات التطبيق") {
             StatRow("الاسم", "AI Nucleus Studio"); StatRow("الإصدار", "3.0.0"); StatRow("minSdk", "Android 10 (29)"); StatRow("targetSdk", "Android 14 (34)")
-            StatRow("المحرك", vm.llmFactory.get().backendName)
+            StatRow("المحرك", vm.engineBackendName)
         }
     }
 }

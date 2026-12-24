@@ -42,7 +42,7 @@ fun ArenaScreen(vm: AppViewModel, nav: NavHostController) {
     val scroll = rememberScrollState()
     var uploadError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { if (vm.llmFactory.isLoaded()) vm.refreshEngineStatus() }
+    LaunchedEffect(Unit) { if (vm.isEngineLoaded) vm.refreshEngineStatus() }
 
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -102,7 +102,7 @@ fun ArenaScreen(vm: AppViewModel, nav: NavHostController) {
                 StatRow("الحالة", m.status)
                 StatRow("الحجم", "${m.expectedSizeBytes / 1_000_000} MB")
                 StatRow("المكتبة الأصلية", if (NativeLlama.isAvailable()) "✓ محمّلة" else "✗ غير متوفرة")
-                StatRow("المحرك", if (vm.llmFactory.isLoaded()) engineStatus else "غير محمّل — اضغط تشغيل")
+                StatRow("المحرك", if (vm.isEngineLoaded) engineStatus else "غير محمّل — اضغط تشغيل")
                 if (uploadError != null) { Spacer(Modifier.height(4.dp)); Text(uploadError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Spacer(Modifier.height(8.dp))
 
@@ -117,7 +117,7 @@ fun ArenaScreen(vm: AppViewModel, nav: NavHostController) {
                         isLoadingModel -> {
                             // أثناء التحميل: لا أزرار
                         }
-                        vm.llmFactory.isLoaded() -> {
+                        vm.isEngineLoaded -> {
                             Button(onClick = { nav.navigate("chat") }) { Icon(Icons.Filled.PlayArrow, contentDescription = null); Text("محادثة") }
                             OutlinedButton(onClick = { vm.unloadModel() }) { Icon(Icons.Filled.Stop, contentDescription = null); Text("إيقاف") }
                         }

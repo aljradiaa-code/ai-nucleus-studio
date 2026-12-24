@@ -2,13 +2,15 @@ package com.ainucleus.studio.data.memory
 
 import android.util.Log
 import com.ainucleus.studio.AIApplication
+import com.ainucleus.studio.core.inference.InferenceGateway
+import com.ainucleus.studio.core.inference.InferencePriority
 import com.ainucleus.studio.data.db.entity.TradeEntity
 import com.ainucleus.studio.data.db.entity.TradeMemoryEntity
 import com.ainucleus.studio.data.trading.PerformanceComparison
 import com.ainucleus.studio.data.trading.Trade
 import com.ainucleus.studio.data.trading.TradeDirection
 import com.ainucleus.studio.data.trading.TradeStatus
-import com.ainucleus.studio.engine.LlmEngine
+import kotlinx.coroutines.CancellationException
 
 class TradeMemory(private val app: AIApplication) {
     private val dao get() = app.database.tradeDao()
@@ -89,30 +91,51 @@ class TradeMemory(private val app: AIApplication) {
 class FeedbackLoop(private val memory: TradeMemory) {
     data class TradeAnalysis(val lesson: String, val cause: String, val wasLlmAnalyzed: Boolean)
 
-    suspend fun evaluateTrade(trade: Trade, llm: LlmEngine, modelId: Long): String {
-        val analysis = analyzeTrade(trade, llm, modelId)
-        try { memory.recordMemory(modelId, analysis.lesson) } catch (_: Exception) {}
+    suspend fun evaluateTrade(
+        trade: Trade,
+        gateway: InferenceGateway,
+        modelId: Long,
+        priority: InferencePriority = InferencePriority.BACKTEST
+    ): String {
+        val analysis = analyzeTrade(trade, gateway, modelId, priority)
+        try {
+            memory.recordMemory(modelId, analysis.lesson)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {}
         return analysis.lesson
     }
 
     /** تحليل عميق: سبب النجاح/الفشل + درس يُحقن في القرارات القادمة */
-    suspend fun analyzeTrade(trade: Trade, llm: LlmEngine, modelId: Long): TradeAnalysis {
+    suspend fun analyzeTrade(
+        trade: Trade,
+        gateway: InferenceGateway,
+        modelId: Long,
+        priority: InferencePriority = InferencePriority.BACKTEST
+    ): TradeAnalysis {
         val quickLesson = if (trade.pnl > 0)
             "صفقة رابحة باتجاه ${trade.direction} — استمر."
         else "صفقة خاسرة (${trade.exitReason ?: "غير محدد"}) — راجع الإشارة."
 
         // تحليل بالنموذج المحلي — سبب جوهري + درس قابل للتطبيق
         val llmLesson = try {
-            if (!llm.isLoaded) null else {
+            if (!gateway.isLoaded) null else {
                 val outcome = if (trade.pnl > 0) "رابحة (+${"%.2f".format(trade.pnl)})" else "خاسرة (${"%.2f".format(trade.pnl)})"
                 val prompt = """حلّل صفقة تداول انتهت وأجب بإيجاز شديد في 3 أسطر كحد أقصى:
 الرمز: ${trade.symbol} | الاتجاه: ${trade.direction} | النتيجة: $outcome | سبب الخروج: ${trade.exitReason ?: "-"}
 الدخول: ${trade.entryPrice} | الخروج: ${trade.exitPrice}
 تعلّم الدرس القابلة للتطبيق: لماذا نجحت أو فشلت؟ وما الشرط الذي يجب مراعاته في الصفقة القادمة؟
 اكتب سطرين فقط: سطر "السبب:" وسطر "الدرس:"."""
-                val reply = llm.chat(listOf("system" to "أنت مدرّب تداول يحلل صفقات النموذج ويعلمه من أخطائه.", "user" to prompt), maxTokens = 120, temperature = 0.3f)
+                val reply = gateway.chat(
+                    listOf("system" to "أنت مدرّب تداول يحلل صفقات النموذج ويعلمه من أخطائه.", "user" to prompt),
+                    maxTokens = 120,
+                    temperature = 0.3f,
+                    priority = priority
+                )
                 if (reply.isNotBlank() && !reply.startsWith("[") ) reply.trim() else null
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.w("FeedbackLoop", "llm analysis failed: ${e.message}")
             null

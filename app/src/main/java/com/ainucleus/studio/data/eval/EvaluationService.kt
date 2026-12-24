@@ -2,13 +2,17 @@ package com.ainucleus.studio.data.eval
 
 import android.util.Log
 import com.ainucleus.studio.AIApplication
+import com.ainucleus.studio.core.inference.InferenceGateway
+import com.ainucleus.studio.core.inference.InferencePriority
 import com.ainucleus.studio.data.db.entity.EvaluationEntity
 import com.ainucleus.studio.data.db.entity.WeaknessEntity
 import com.ainucleus.studio.data.rag.RagService
 import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.data.training.ArabicText
-import com.ainucleus.studio.engine.LlmEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -18,8 +22,15 @@ import org.json.JSONObject
  *  - تقييم على مجموعة تحقق (val) من Dataset
  *  - تقييم جودة الاسترجاع RAG (Recall@K / MRR)
  *  - تسجيل كل فشل كنقطة ضعف (WeaknessEntity) لتغذية حلقة التقطير العلاجي
+ *
+ * كل استدعاءات النموذج تمر عبر [InferenceGateway] بأولوية EVALUATION،
+ * وكل حلقة تفحص الإلغاء التعاوني بين الأسئلة.
  */
-class EvaluationService(private val app: AIApplication, private val engine: LlmEngine, private val settings: SettingsRepository) {
+class EvaluationService(
+    private val app: AIApplication,
+    private val gateway: InferenceGateway,
+    private val settings: SettingsRepository
+) {
     data class EvalQuestion(
         val question: String,
         val expectedKeywords: List<String>,
@@ -40,7 +51,7 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
 
     private val systemPrompt = "أنت نموذج متخصص. أجب بإيجاز ودقة بالعربية، ولا تختلق معلومات لا تعرفها."
 
-    private fun isCorrect(actual: String, q: EvalQuestion): Boolean {
+    private suspend fun isCorrect(actual: String, q: EvalQuestion): Boolean {
         if (actual.isBlank()) return false
         if (actual.startsWith("[النموذج غير محمّل") || actual.startsWith("[خطأ")) return false
         val normActual = ArabicText.normalize(actual)
@@ -57,32 +68,50 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
         return embSim >= 0.75f
     }
 
-    private fun embeddingSimilarity(a: String, b: String): Float {
+    private suspend fun embeddingSimilarity(a: String, b: String): Float {
         return try {
-            if (!engine.isLoaded) return 0f
-            val ea = engine.embed(a.take(1200)) ?: return 0f
-            val eb = engine.embed(b.take(1200)) ?: return 0f
+            if (!gateway.isLoaded) return 0f
+            val ea = gateway.embed(a.take(1200), InferencePriority.EVALUATION) ?: return 0f
+            val eb = gateway.embed(b.take(1200), InferencePriority.EVALUATION) ?: return 0f
             if (ea.isEmpty() || ea.size != eb.size) return 0f
             var dot = 0.0; var na = 0.0; var nb = 0.0
             for (i in ea.indices) { dot += ea[i] * eb[i]; na += ea[i] * ea[i]; nb += eb[i] * eb[i] }
             if (na == 0.0 || nb == 0.0) 0f else (dot / (Math.sqrt(na) * Math.sqrt(nb))).toFloat()
-        } catch (_: Throwable) { 0f }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            0f
+        }
     }
 
-    suspend fun evalComprehension(modelId: Long, questions: List<EvalQuestion>, saveWeaknesses: Boolean = true): EvalResult = withContext(Dispatchers.IO) {
+    suspend fun evalComprehension(
+        modelId: Long,
+        questions: List<EvalQuestion>,
+        saveWeaknesses: Boolean = true,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): EvalResult = withContext(Dispatchers.IO) {
         if (questions.isEmpty()) return@withContext EvalResult(0, 0, 0f, false, note = "لا توجد أسئلة")
         val failures = mutableListOf<EvalFailure>()
         val topicStats = LinkedHashMap<String, IntArray>() // [correct, total]
         var correct = 0
         var totalLatency = 0L
-        for (q in questions) {
+        for ((index, q) in questions.withIndex()) {
+            ensureActive()
             val t0 = System.currentTimeMillis()
             val actual = try {
-                engine.chat(listOf("system" to systemPrompt, "user" to q.question), maxTokens = 192, temperature = 0.2f)
+                gateway.chat(
+                    listOf("system" to systemPrompt, "user" to q.question),
+                    maxTokens = 192,
+                    temperature = 0.2f,
+                    priority = InferencePriority.EVALUATION
+                )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 Log.e(TAG, "eval question failed", e); ""
             }
             totalLatency += (System.currentTimeMillis() - t0)
+            ensureActive()
             val ok = isCorrect(actual, q)
             val st = topicStats.getOrPut(q.topic.ifBlank { "عام" }) { IntArray(2) }
             st[1]++
@@ -90,6 +119,7 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
                 val expected = q.expectedAnswer?.takeIf { it.isNotBlank() } ?: q.expectedKeywords.joinToString("، ")
                 failures += EvalFailure(q.question, expected, actual.take(600), q.topic.ifBlank { "عام" })
             }
+            onProgress(index + 1, questions.size)
         }
         val acc = correct.toFloat() / questions.size
         val perTopic = topicStats.mapValues { (_, v) -> "${v[0]}/${v[1]} (${if (v[1] > 0) (100 * v[0] / v[1]) else 0}%)" }
@@ -101,7 +131,13 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
     }
 
     /** تقييم النموذج على أمثلة مجموعة التحقق (val) — الإجابة المرجعية هي response */
-    suspend fun evalDataset(modelId: Long, datasetId: Long, sampleLimit: Int = 20, saveWeaknesses: Boolean = true): EvalResult = withContext(Dispatchers.IO) {
+    suspend fun evalDataset(
+        modelId: Long,
+        datasetId: Long,
+        sampleLimit: Int = 20,
+        saveWeaknesses: Boolean = true,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): EvalResult = withContext(Dispatchers.IO) {
         val dao = app.database.trainingDao()
         val valSet = dao.getApprovedBySplit(datasetId, "val")
         if (valSet.isEmpty()) {
@@ -113,17 +149,29 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
         val topicStats = LinkedHashMap<String, IntArray>()
         var correct = 0
         var totalLatency = 0L
-        for (ex in picked) {
+        for ((index, ex) in picked.withIndex()) {
+            ensureActive()
             val q = EvalQuestion(ex.prompt, emptyList(), ex.category.ifBlank { "عام" }, ex.response)
             val t0 = System.currentTimeMillis()
             val actual = try {
-                engine.chat(listOf("system" to systemPrompt, "user" to q.question), maxTokens = 256, temperature = 0.2f)
-            } catch (e: Exception) { Log.e(TAG, "eval dataset item failed", e); "" }
+                gateway.chat(
+                    listOf("system" to systemPrompt, "user" to q.question),
+                    maxTokens = 256,
+                    temperature = 0.2f,
+                    priority = InferencePriority.EVALUATION
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e(TAG, "eval dataset item failed", e); ""
+            }
             totalLatency += (System.currentTimeMillis() - t0)
+            ensureActive()
             val ok = isCorrect(actual, q)
             val st = topicStats.getOrPut(q.topic) { IntArray(2) }
             st[1]++
             if (ok) { correct++; st[0]++ } else failures += EvalFailure(q.question, ex.response.take(600), actual.take(600), q.topic)
+            onProgress(index + 1, picked.size)
         }
         val acc = correct.toFloat() / picked.size
         val perTopic = topicStats.mapValues { (_, v) -> "${v[0]}/${v[1]} (${if (v[1] > 0) (100 * v[0] / v[1]) else 0}%)" }
@@ -135,7 +183,14 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
     }
 
     /** تقييم الاسترجاع: هل يعيد RAG المقطع المصدر الذي بُني منه المثال؟ */
-    suspend fun evalRetrieval(modelId: Long, datasetId: Long, rag: RagService, k: Int = settings.ragTopK, sampleLimit: Int = 25): EvalResult = withContext(Dispatchers.IO) {
+    suspend fun evalRetrieval(
+        modelId: Long,
+        datasetId: Long,
+        rag: RagService,
+        k: Int = settings.ragTopK,
+        sampleLimit: Int = 25,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): EvalResult = withContext(Dispatchers.IO) {
         val valSet = app.database.trainingDao().getApprovedBySplit(datasetId, "val")
             .filter { it.sourceChunkId != null || it.sourceDocId != null }
         if (valSet.isEmpty()) {
@@ -144,7 +199,7 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
         val step = (valSet.size / sampleLimit).coerceAtLeast(1)
         val picked = valSet.filterIndexed { i, _ -> i % step == 0 }.take(sampleLimit)
         val queries = picked.map { RagService.RetrievalQuery(it.prompt, it.sourceChunkId, it.sourceDocId) }
-        val r = rag.evaluateRetrieval(modelId, queries, k)
+        val r = rag.evaluateRetrieval(modelId, queries, k, onProgress)
         EvalResult(
             total = r.total, correct = r.hits, accuracy = r.recallAtK,
             passed = r.recallAtK >= settings.minAccuracyGate,
@@ -155,13 +210,18 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
     private suspend fun recordWeaknesses(modelId: Long, failures: List<EvalFailure>) {
         val dao = app.database.evolutionDao()
         for (f in failures.take(50)) {
+            currentCoroutineContext().ensureActive()
             try {
                 dao.insertWeakness(WeaknessEntity(
                     modelId = modelId, category = f.topic,
                     description = "فشل في سؤال: ${f.question.take(120)}",
                     sampleQuestion = f.question, expectedAnswer = f.expected.take(1000), actualAnswer = f.actual.take(1000)
                 ))
-            } catch (e: Exception) { Log.w(TAG, "record weakness failed: ${e.message}") }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "record weakness failed: ${e.message}")
+            }
         }
         if (failures.isNotEmpty()) {
             try {
@@ -172,6 +232,8 @@ class EvaluationService(private val app: AIApplication, private val engine: LlmE
                         severity = "warning"
                     )
                 )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {}
         }
     }
