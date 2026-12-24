@@ -23,8 +23,6 @@ jobs:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -55,5 +53,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber
           else
-            gh release create "$TAG" release/* --title "AI Nucleus Studio $TAG" --generate-notes
+            gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "AI Nucleus Studio $TAG" --generate-notes
           fi
