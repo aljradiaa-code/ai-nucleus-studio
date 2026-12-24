@@ -18,7 +18,7 @@ class ToolsTest {
         // expected: 200 - 100*0.618 = 138.2
         assertEquals(138.2f, result.data["0.618"] as Float, 0.01f)
         assertEquals(176.4f, result.data["0.236"] as Float, 0.01f)
-        assertEquals(100f, result.data["0.786"] as Float, 0.01f)
+        assertEquals(121.4f, result.data["0.786"] as Float, 0.01f)
         assertEquals(150f, tool.levels(200f, 100f)["0.5"]!!, 0.01f)
     }
 
