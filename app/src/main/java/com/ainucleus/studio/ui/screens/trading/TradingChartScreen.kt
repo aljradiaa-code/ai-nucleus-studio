@@ -29,14 +29,13 @@ fun TradingChartScreen(vm: AppViewModel, nav: NavHostController) {
     val wsConnected by vm.wsConnected.collectAsState()
     var selectedTf by remember { mutableStateOf(Timeframe.M5) }
     var webView by remember { mutableStateOf<WebView?>(null) }
-    val symbol by remember { mutableStateOf(vm.tradingRepo.symbol) }
+    val symbol = vm.tradingRepo.symbol
     val isBinance = vm.tradingRepo.isBinance()
-    val actualApiKey = remember { vm.settings.twelveDataApiKey }
+    val actualApiKey = vm.settings.twelveDataApiKey
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var fetchStatus by remember { mutableStateOf<String?>(null) }
-    // تتبع آخر بيانات دفعناها للشارت لتجنب إعادة الرسم غير الضروري
-    var lastPushedSize by remember { mutableStateOf(0) }
-    var lastPushedTf by remember { mutableStateOf<Timeframe?>(null) }
+    // تتبع آخر حالة دفعناها للشارت (يشمل تغيّر سعر آخر شمعة وليس العدد فقط)
+    var lastPushedKey by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().padding(8.dp)) {
         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
@@ -100,11 +99,11 @@ fun TradingChartScreen(vm: AppViewModel, nav: NavHostController) {
             }
         }, modifier = Modifier.weight(1f).fillMaxWidth(), update = { wv ->
             val candles = candlesByTf[selectedTf] ?: emptyList()
-            // فقط أعد الرسم إذا تغير عدد الشموع أو تغير الفريم
-            val currentSize = candles.size
-            if (candles.isNotEmpty() && (currentSize != lastPushedSize || selectedTf != lastPushedTf)) {
-                lastPushedSize = currentSize
-                lastPushedTf = selectedTf
+            // فقط أعد الرسم إذا تغيرت آخر شمعة أو الفريم أو عدد الشموع
+            val last = candles.lastOrNull()
+            val pushKey = "${selectedTf.name}:${candles.size}:${candles.firstOrNull()?.time}:${last?.time}:${last?.close}:${last?.open}"
+            if (candles.isNotEmpty() && pushKey != lastPushedKey) {
+                lastPushedKey = pushKey
                 // بناء JSON array وتمريره دفعة واحدة
                 val arr = JSONArray()
                 candles.takeLast(100).forEach { c ->

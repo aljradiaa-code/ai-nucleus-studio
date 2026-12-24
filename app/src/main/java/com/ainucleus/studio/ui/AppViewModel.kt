@@ -211,6 +211,8 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     val portfolio: StateFlow<Portfolio> = tradingRepo.portfolio
     val backtestProgress: StateFlow<Float> = tradingRepo.backtestProgress
     val backtestResult: StateFlow<BacktestResult?> = tradingRepo.backtestResult
+    val backtestPortfolio: StateFlow<Portfolio> = tradingRepo.backtestPortfolio
+    val backtestTrades: StateFlow<List<Trade>> = tradingRepo.backtestTrades
     val tradingCandles: StateFlow<List<Candle>> = tradingRepo.tradingCandles
     val wsConnected: StateFlow<Boolean> = tradingRepo.wsConnected
     val trades: StateFlow<List<Trade>> = tradingRepo.trades
@@ -485,16 +487,18 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         modelId: Long,
         symbol: String
     ): String {
+        tradingRepo.resetBacktestState()
         if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج.")
         if (candlesByTimeframe.isEmpty()) throw IllegalArgumentException("لا توجد شموع لتشغيل الباكتيست. ارفع ملفات CSV أولاً.")
         ctx.update(progress = 0f, message = "بدء الباكتيست…")
         val result = tradingRepo.startBacktest(candlesByTimeframe, modelId, symbol) { cur, total, _ ->
             ctx.update(
-                progress = if (total > 0) (cur + 1).toFloat() / total else 0f,
-                message = "تحليل الشموع: ${cur + 1}/$total"
+                progress = if (total > 0) cur.toFloat() / total else null,
+                message = "تحليل الشموع: $cur/$total"
             )
         }
-        return "اكتمل الباكتيست: ${result.totalTrades} صفقة — PnL ${"%.2f".format(result.totalPnl)} — الرصيد ${"%.2f".format(result.finalBalance)}"
+        val failuresNote = if (result.failedAnalyses > 0) " — فشل تحليل ${result.failedAnalyses}" else ""
+        return "اكتمل الباكتيست: ${result.totalTrades} صفقة — PnL ${"%.2f".format(result.totalPnl)} — الرصيد ${"%.2f".format(result.finalBalance)}$failuresNote"
     }
 
     /** يقرأ ملفات CSV داخل المهمة ثم يشغّل الباكتيست — كل شيء قابل للإلغاء والتقدم. */
@@ -502,18 +506,28 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         val active = jobManager.activeJob(JobKind.BACKTEST)
         if (active != null) return JobStartResult.AlreadyActive(active)
         return jobManager.start(JobKind.BACKTEST, "جارٍ قراءة ملفات CSV…") {
+            tradingRepo.resetBacktestState()
             if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج.")
             if (uris.isEmpty()) throw IllegalArgumentException("ارفع ملفات CSV أولاً.")
             update(progress = 0f, message = "جارٍ قراءة ملفات CSV…")
             val reader = CsvReader()
+            val failures = mutableListOf<String>()
             val candles = withContext(Dispatchers.IO) {
                 val map = mutableMapOf<Timeframe, List<Candle>>()
                 for ((tf, uri) in uris) {
                     ensureActive()
-                    val cs = reader.readCandles(uri, app)
-                    if (cs.isNotEmpty()) map[tf] = cs
+                    val res = reader.read(uri, app)
+                    if (res.error != null || res.candles.isEmpty()) {
+                        val skipped = if (res.skippedRows > 0) " (تجاهل ${res.skippedRows} صفاً)" else ""
+                        failures += "إطار ${tf.label}: ${res.error ?: "لا شموع صالحة"}$skipped"
+                    } else {
+                        map[tf] = res.candles
+                    }
                 }
                 map
+            }
+            if (failures.isNotEmpty()) {
+                throw IllegalArgumentException("تعذّر قراءة ملفات CSV:\n" + failures.joinToString("\n"))
             }
             if (candles.isEmpty()) throw IllegalArgumentException("تعذّر قراءة أي شموع من الملفات المرفوعة. تأكد من بنية CSV.")
             runBacktestJob(this, candles, modelId, symbol)

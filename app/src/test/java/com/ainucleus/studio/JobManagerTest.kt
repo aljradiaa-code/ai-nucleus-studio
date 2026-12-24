@@ -188,6 +188,72 @@ class JobManagerTest {
     }
 
     @Test
+    fun cancelCompletedJobReturnsFalseAndKeepsCompletedState() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val manager = JobManager(scope = scope)
+            val id = started(manager.start(JobKind.BACKTEST, "بداية") { "اكتمل" })
+            val done = manager.awaitJob(id)
+            assertEquals(JobStatus.COMPLETED, done.status)
+            assertTrue(!manager.cancel(id))
+            val after = manager.job(id)!!
+            assertEquals(JobStatus.COMPLETED, after.status)
+            assertEquals("اكتمل", after.resultSummary)
+            assertEquals(1f, after.progress ?: 0f, 0.0001f)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun repeatedCancelWhileCancellingReturnsFalseWithoutCorruptingState() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val manager = JobManager(scope = scope)
+            val startedFlow = CompletableDeferred<Unit>()
+            val id = started(manager.start(JobKind.CHAT_GENERATION, "توليد") {
+                startedFlow.complete(Unit)
+                while (true) {
+                    ensureActive()
+                    delay(5)
+                }
+                @Suppress("UNREACHABLE_CODE")
+                "لن يصل"
+            })
+            startedFlow.await()
+            assertTrue(manager.cancel(id))
+            // الطلب الثاني أثناء الإلغاء لا يعيد true ولا يترك الحالة عالقة
+            assertTrue(!manager.cancel(id))
+            val state = manager.awaitJob(id)
+            assertEquals(JobStatus.CANCELLED, state.status)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun lateProgressUpdateAfterCompletionIsIgnored() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val manager = JobManager(scope = scope)
+            var lateContext: JobManager.JobContext? = null
+            val id = started(manager.start(JobKind.BACKTEST, "تشغيل") {
+                lateContext = this
+                "نتيجة نهائية"
+            })
+            val done = manager.awaitJob(id)
+            assertEquals(JobStatus.COMPLETED, done.status)
+            lateContext!!.update(progress = 0.1f, message = "تحديث متأخر")
+            val after = manager.job(id)!!
+            assertEquals(JobStatus.COMPLETED, after.status)
+            assertEquals("نتيجة نهائية", after.message)
+            assertEquals(1f, after.progress ?: 0f, 0.0001f)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun timestampsFollowClockOrder() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {

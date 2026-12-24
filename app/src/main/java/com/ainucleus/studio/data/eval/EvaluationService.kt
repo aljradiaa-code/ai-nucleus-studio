@@ -8,7 +8,6 @@ import com.ainucleus.studio.data.db.entity.EvaluationEntity
 import com.ainucleus.studio.data.db.entity.WeaknessEntity
 import com.ainucleus.studio.data.rag.RagService
 import com.ainucleus.studio.data.settings.SettingsRepository
-import com.ainucleus.studio.data.training.ArabicText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -52,20 +51,12 @@ class EvaluationService(
     private val systemPrompt = "أنت نموذج متخصص. أجب بإيجاز ودقة بالعربية، ولا تختلق معلومات لا تعرفها."
 
     private suspend fun isCorrect(actual: String, q: EvalQuestion): Boolean {
-        if (actual.isBlank()) return false
-        if (actual.startsWith("[النموذج غير محمّل") || actual.startsWith("[خطأ")) return false
-        val normActual = ArabicText.normalize(actual)
+        if (EvalLogic.isRejectedActual(actual)) return false
         val ref = q.expectedAnswer
-        if (ref.isNullOrBlank()) {
-            return q.expectedKeywords.any { it.isNotBlank() && normActual.contains(ArabicText.normalize(it)) }
-        }
+        if (ref.isNullOrBlank()) return EvalLogic.keywordMatch(q.expectedKeywords, actual)
         // إجابة مرجعية: مطلوب تطابق دلالي/معجمي معتبر معها (وليس مجرد كلمة عابرة)
-        val f1 = ArabicText.tokenF1(ref, actual)
-        if (f1 >= 0.42f) return true
-        val coverage = ArabicText.coverage(ref, actual)
-        if (coverage >= 0.55f && f1 >= 0.28f) return true
-        val embSim = embeddingSimilarity(ref, actual)
-        return embSim >= 0.75f
+        if (EvalLogic.referenceMatchesText(ref, actual)) return true
+        return embeddingSimilarity(ref, actual) >= EvalLogic.EMBEDDING_ACCEPT
     }
 
     private suspend fun embeddingSimilarity(a: String, b: String): Float {
@@ -143,8 +134,8 @@ class EvaluationService(
         if (valSet.isEmpty()) {
             return@withContext EvalResult(0, 0, 0f, false, note = "لا توجد أمثلة تحقق (val). أعد تقسيم المجموعة أو اعتمد أمثلة أولاً.")
         }
-        val step = (valSet.size / sampleLimit).coerceAtLeast(1)
-        val picked = valSet.filterIndexed { i, _ -> i % step == 0 }.take(sampleLimit)
+        val limit = sampleLimit.coerceAtLeast(1)
+        val picked = EvalLogic.pickIndices(valSet.size, limit).map { valSet[it] }
         val failures = mutableListOf<EvalFailure>()
         val topicStats = LinkedHashMap<String, IntArray>()
         var correct = 0
@@ -196,8 +187,8 @@ class EvaluationService(
         if (valSet.isEmpty()) {
             return@withContext EvalResult(0, 0, 0f, false, note = "لا توجد أمثلة تحقق مرتبطة بمصدر معرفي. ولّد المجموعة بوضع «من المعرفة (RAG)».")
         }
-        val step = (valSet.size / sampleLimit).coerceAtLeast(1)
-        val picked = valSet.filterIndexed { i, _ -> i % step == 0 }.take(sampleLimit)
+        val limit = sampleLimit.coerceAtLeast(1)
+        val picked = EvalLogic.pickIndices(valSet.size, limit).map { valSet[it] }
         val queries = picked.map { RagService.RetrievalQuery(it.prompt, it.sourceChunkId, it.sourceDocId) }
         val r = rag.evaluateRetrieval(modelId, queries, k, onProgress)
         EvalResult(

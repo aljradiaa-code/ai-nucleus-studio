@@ -3,6 +3,16 @@ package com.ainucleus.studio.data.trading
 enum class TradeDirection { LONG, SHORT, FLAT }
 enum class TradeStatus { OPEN, CLOSED }
 
+data class TradeSignal(
+    val direction: TradeDirection,
+    val confidence: Float,
+    val reasoning: String,
+    val entryPrice: Float,
+    val stopLoss: Float?,
+    val takeProfit: Float?,
+    val toolsUsed: List<String> = emptyList()
+)
+
 data class Trade(
     val id: Long = 0L,
     val modelId: Long,
@@ -62,7 +72,9 @@ data class BacktestResult(
     val finalBalance: Float,
     val trades: List<Trade>,
     val lessons: List<String> = emptyList(),
-    val comparison: PerformanceComparison? = null
+    val comparison: PerformanceComparison? = null,
+    val failedAnalyses: Int = 0,
+    val candlesEvaluated: Int = 0
 )
 
 data class PerformanceComparison(

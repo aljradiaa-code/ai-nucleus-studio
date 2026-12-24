@@ -15,14 +15,15 @@ class BinanceWebSocket {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
     private val gson = Gson()
-    private var socket: WebSocket? = null
+    private val sockets = mutableMapOf<String, WebSocket>()
 
     fun connect(symbol: String, timeframe: Timeframe, onCandle: (Candle) -> Unit, onError: (String) -> Unit) {
-        disconnect()
         val stream = symbol.lowercase() + "@kline_" + timeframe.binanceInterval
         val url = "wss://stream.binance.com:9443/ws/$stream"
         val req = Request.Builder().url(url).build()
-        socket = client.newWebSocket(req, object : WebSocketListener() {
+        // إغلاق أي اتصال سابق لنفس الفريم فقط — للحفاظ على الفريمات الأربعة معًا
+        try { sockets[stream]?.close(1000, "reconnect") } catch (_: Exception) {}
+        sockets[stream] = client.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val obj = gson.fromJson(text, JsonObject::class.java)
@@ -46,8 +47,10 @@ class BinanceWebSocket {
     }
 
     fun disconnect() {
-        try { socket?.close(1000, "disconnect") } catch (_: Exception) {}
-        socket = null
+        for (ws in sockets.values) {
+            try { ws.close(1000, "disconnect") } catch (_: Exception) {}
+        }
+        sockets.clear()
     }
 
     companion object { private const val TAG = "BinanceWebSocket" }

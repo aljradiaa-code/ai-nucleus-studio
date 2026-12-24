@@ -18,19 +18,24 @@ import com.ainucleus.studio.data.eval.EvaluationService
 import com.ainucleus.studio.ui.AppViewModel
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
     val active by vm.activeModel.collectAsState()
     val jobs by vm.jobs.collectAsState()
     val scroll = rememberScrollState()
-    var qa by remember { mutableStateOf("ما هو RAG؟|RAG,استرجاع\nما الفرق بين Fine-Tuning وLoRA؟|أوزان,معاملات\nما هي GGUF؟|صيغة,نموذج") }
+    var qa by remember {
+        mutableStateOf("ما هو RAG؟|RAG,استرجاع\nما الفرق بين Fine-Tuning وLoRA؟|أوزان,معاملات\nما هي GGUF؟|صيغة,نموذج")
+    }
+    var qaError by remember { mutableStateOf<String?>(null) }
     var datasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
     var selectedDsId by remember { mutableStateOf<Long?>(null) }
 
     // كل حالة التقييم مشتقة من JobManager.
     val evalJobs = remember(jobs) {
-        jobs.values.filter { it.kind.isEvaluationKind }.sortedByDescending { it.createdAt }
+        jobs.values.filter { it.kind.isEvaluationKind }
+            .sortedWith(compareByDescending<JobState> { it.createdAt }.thenByDescending { it.id })
     }
     val activeEval = evalJobs.firstOrNull { it.isActive }
     val latestEval = evalJobs.firstOrNull()
@@ -40,18 +45,26 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
     } ?: latestEval?.let { job ->
         job.resultSummary ?: when (job.status) {
             JobStatus.CANCELLED -> "أُلغيت العملية"
-            JobStatus.FAILED -> job.message
+            JobStatus.FAILED -> job.error ?: job.message
             else -> job.message.takeIf { it.isNotBlank() }
         }
     }
 
-    LaunchedEffect(active?.id) {
-        val id = active?.id ?: return@LaunchedEffect
-        vm.trainingRepo.observeDatasets(id).collect { list ->
+    val modelId = active?.id
+    LaunchedEffect(modelId) {
+        datasets = emptyList()
+        selectedDsId = null
+        if (modelId == null) return@LaunchedEffect
+        vm.trainingRepo.observeDatasets(modelId).collect { list ->
             datasets = list
             if (selectedDsId == null || list.none { it.id == selectedDsId }) selectedDsId = list.firstOrNull()?.id
         }
     }
+    val evalsFlow = remember(modelId) {
+        modelId?.let { vm.evalService.observe(it) } ?: flowOf(emptyList())
+    }
+    val evals by evalsFlow.collectAsState(initial = emptyList())
+
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(scroll)) {
         SectionCard(title = "مختبر التقييم") {
             if (active == null) Text("فعّل نموذجاً أولاً.", color = MaterialTheme.colorScheme.error)
@@ -59,14 +72,23 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
                 Text("تقييم استيعاب (كلمات مفتاحية) • تقييم على مجموعة تحقق val • تقييم استرجاع RAG. كل فشل يُسجَّل كنقطة ضعف لتغذية التقطير العلاجي.")
                 Spacer(Modifier.height(8.dp)); Text("أسئلة (سؤال|كلمات_مفتاحية):")
                 OutlinedTextField(qa, { qa = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp), maxLines = 8, enabled = !busy)
+                qaError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     val model = active ?: return@Button
-                    val qs = qa.lines().filter { it.contains("|") }.map {
-                        val (q, k) = it.split("|", limit = 2)
-                        EvaluationService.EvalQuestion(q, k.split(",").map { it.trim() }, "general")
+                    val qs = qa.lines().mapNotNull { raw ->
+                        if (!raw.contains("|")) return@mapNotNull null
+                        val (q, k) = raw.split("|", limit = 2)
+                        val keywords = k.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        if (q.isBlank() || keywords.isEmpty()) null
+                        else EvaluationService.EvalQuestion(q.trim(), keywords, "عام")
                     }
-                    vm.evaluateComprehension(model, qs)
+                    if (qs.isEmpty()) {
+                        qaError = "أضف سطراً واحداً على الأقل بصيغة: سؤال|كلمة1,كلمة2"
+                    } else {
+                        qaError = null
+                        vm.evaluateComprehension(model, qs)
+                    }
                 }, enabled = !busy) { Text("تشغيل اختبار الأسئلة") }
             }
         }
@@ -77,7 +99,13 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
             else {
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     datasets.forEach { ds ->
-                        FilterChip(selected = ds.id == selectedDsId, onClick = { selectedDsId = ds.id }, label = { Text("#${ds.id} (val ${ds.valCount})") }, modifier = Modifier.padding(end = 6.dp))
+                        FilterChip(
+                            selected = ds.id == selectedDsId,
+                            onClick = { selectedDsId = ds.id },
+                            label = { Text("#${ds.id} (val ${ds.valCount})") },
+                            enabled = !busy,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
                     }
                 }
                 val sel = datasets.firstOrNull { it.id == selectedDsId }
@@ -100,9 +128,11 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
                         vm.evaluateDataset(model, dsId, retrievalOnly = true)
                     }, enabled = !busy && selectedDsId != null) { Text("تقييم استرجاع RAG") }
                 }
-                activeEval?.progress?.let { p ->
+                if (activeEval != null) {
                     Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(progress = { p.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    val p = activeEval.progress
+                    if (p != null) LinearProgressIndicator(progress = { p.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 resultText?.let {
                     Spacer(Modifier.height(6.dp))
@@ -114,7 +144,6 @@ fun EvaluationScreen(vm: AppViewModel, nav: NavHostController) {
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "نتائج سابقة") {
             if (active != null) {
-                val evals by vm.evalService.observe(active!!.id).collectAsState(initial = emptyList())
                 if (evals.isEmpty()) Text("لا توجد اختبارات.")
                 else for (e in evals.take(20)) {
                     Surface(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {

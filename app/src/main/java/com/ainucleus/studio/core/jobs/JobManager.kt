@@ -124,16 +124,20 @@ class JobManager(
 
     /** يطلب إلغاء مهمة نشطة. الإلغاء تعاوني: المهمة الجارية تنتهي عند أول نقطة تحقق. */
     fun cancel(jobId: String): Boolean {
-        val (state, coroutine) = synchronized(lock) {
+        var coroutine: Job? = null
+        synchronized(lock) {
             val existing = _jobs.value[jobId] ?: return false
-            if (!existing.isActive) return false
-            updateState(jobId) {
-                it.copy(status = JobStatus.CANCELLING, message = "جارٍ إلغاء المهمة…")
+            if (!existing.isActive || existing.status == JobStatus.CANCELLING) return false
+            updateState(jobId) { state ->
+                if (!state.isActive || state.status == JobStatus.CANCELLING) state
+                else state.copy(status = JobStatus.CANCELLING, message = "جارٍ إلغاء المهمة…")
             }
-            _jobs.value[jobId] to runningJobs[jobId]
+            // قد تكون المهمة انتهت بين الفحص والتحديث؛ لا نلمس حالة منتهية أبدًا.
+            if (_jobs.value[jobId]?.status != JobStatus.CANCELLING) return false
+            coroutine = runningJobs[jobId]
         }
         coroutine?.cancel(CancellationException("أُلغيت المهمة $jobId بطلب من المستخدم"))
-        return state != null
+        return true
     }
 
     fun cancelActive(kind: JobKind): Boolean {
@@ -151,9 +155,8 @@ class JobManager(
         val context = JobContext(id)
         try {
             val summary = context.block()
-            val cancelled = _jobs.value[id]?.status == JobStatus.CANCELLING
             updateState(id) { state ->
-                if (cancelled || state.status == JobStatus.CANCELLING) {
+                if (state.status == JobStatus.CANCELLING) {
                     state.copy(
                         status = JobStatus.CANCELLED,
                         finishedAt = clock(),
@@ -171,8 +174,9 @@ class JobManager(
                 }
             }
         } catch (ce: CancellationException) {
-            updateState(id) {
-                it.copy(
+            updateState(id) { state ->
+                if (!state.isActive) state
+                else state.copy(
                     status = JobStatus.CANCELLED,
                     finishedAt = clock(),
                     message = "أُلغيت المهمة",
