@@ -1,0 +1,11 @@
+# متطلبات حزمة تدريب LoRA/QLoRA (Google Colab أو حاسوب مزوّد بـ GPU)
+# على Colab: Runtime → Change runtime type → T4 GPU
+torch>=2.2.0
+transformers>=4.44.0
+peft>=0.12.0
+datasets>=2.20.0
+accelerate>=0.33.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+# QLoRA على GPU من نوع NVIDIA (يتطلب CUDA):
+bitsandbytes>=0.43.0

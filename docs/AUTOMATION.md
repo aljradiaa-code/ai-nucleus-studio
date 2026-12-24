@@ -1,0 +1,25 @@
+# الأتمتة على GitHub
+
+## سير العمل
+1. `ci.yml`: عند كل Push/PR إلى `main`:
+   - فحص قوالب التدريب وتشغيل مجموعة بيانات اصطناعية واختبار الأتمتة (`validate_training_assets.py`).
+   - اختبارات الوحدة `:app:testDebugUnitTest`.
+   - بناء `:app:assembleDebug` مع JNI/CMake ورفع APK كـ Artifact.
+2. `release.yml`: عند دفع وسم `v*` أو تشغيل يدوي:
+   - بناء `assembleRelease` و`bundleRelease`.
+   - نسخ APK/AAB + `SHA256SUMS.txt` ونشر GitHub Release.
+3. `train-lora.yml` (تشغيل يدوي):
+   - `smoke-cpu`: يتحقق من كامل خط التدريب بدون torch.
+   - `self-hosted-gpu`: يستبدل القيم، يفحص البيانات، يدرّب QLoRA/LoRA، يدمج، يحوّل إلى GGUF، يكمّم Q4_K_M، ويسجل النموذج في manifest ويرفع حزمة `model-bundle`.
+4. `publish-model.yml` (تشغيل يدوي بعد التدريب):
+   - ينزّل `model-bundle` من run محدد، يتحقق من GGUF، يحدّث `models/manifest.json` ويدفعه إلى `main`، وينشر Release باسم `model-<version>` مع GGUF وبطاقة البيانات.
+
+## متطلبات التدريب الحقيقي
+- Runner خاص بوسمين `self-hosted` و`gpu` (أو GPU cloud مربوط بالمستودع) لأن runners العامة على GitHub لا تملك GPU.
+- مجموعة البيانات تُوضع في `datasets/current/{train,val}.jsonl` (أو مسار يحدده المشغّل).
+- متطلبات Python في `app/src/main/assets/training/requirements.txt`.
+
+## الأسرار
+- لا تُخزن أي مفاتيح API أو keystore في المستودع.
+- استخدم GitHub Secrets وبيئات محمية (Environments) لبوابة الموافقة البشرية.
+- مخرجات النماذج الكبيرة تُنشر في Releases/Artifacts وليس في Git.

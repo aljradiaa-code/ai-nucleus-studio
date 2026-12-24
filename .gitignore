@@ -1,0 +1,33 @@
+# Gradle / Android
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
+captures/
+.cxx/
+app/release/
+app/debug/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Build outputs & temporary exports
+dist/
+output/
+outputs/
+exports/
+build-output/
+*.apk
+*.aab
+*.gguf
+
+# Keep the wrapped Gradle jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# OS / editors
+.DS_Store
+*.log

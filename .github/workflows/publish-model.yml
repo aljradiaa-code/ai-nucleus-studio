@@ -1,0 +1,66 @@
+name: Publish Model
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Model version label produced by the training workflow"
+        required: true
+      run_id:
+        description: "GitHub Actions run id that uploaded the 'model-bundle' artifact"
+        required: true
+      base_model:
+        description: "Base model id"
+        required: true
+        default: "Qwen/Qwen2.5-0.5B-Instruct"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Register manifest & publish GGUF release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download trained model bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh run download "${{ inputs.run_id }}" -n model-bundle -D dist
+          ls -lh dist
+      - name: Validate & register GGUF in manifest
+        run: |
+          GGUF="$(find dist -name '*.gguf' | head -1)"
+          test -n "$GGUF"
+          DATASET_SHA="$(python3 -c "import json; print(json.load(open('dist/dataset-card.json'))['trainSha256'])")"
+          python3 scripts/models/update_manifest.py \
+            --manifest models/manifest.json --gguf "$GGUF" \
+            --version "${{ inputs.version }}" --base-model "${{ inputs.base_model }}" \
+            --dataset-sha "$DATASET_SHA" --notes "published release ${{ inputs.version }}"
+      - name: Commit manifest to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add models/manifest.json
+          git commit -m "chore(model): register ${{ inputs.version }}" || echo "manifest unchanged"
+          git push
+      - name: Publish model GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="model-${{ inputs.version }}"
+          GGUF="$(find dist -name '*.gguf' | head -1)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$GGUF" models/manifest.json dist/dataset-card.json --clobber
+          else
+            gh release create "$TAG" "$GGUF" models/manifest.json dist/dataset-card.json \
+              --title "Model ${{ inputs.version }}" --notes "Automated model publication from run ${{ inputs.run_id }}"
+          fi

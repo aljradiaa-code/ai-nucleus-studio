@@ -1,0 +1,105 @@
+name: Train LoRA / QLoRA
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "smoke-cpu = validate pipeline on GitHub runner; self-hosted-gpu = real training on a GPU runner"
+        type: choice
+        options: [smoke-cpu, self-hosted-gpu]
+        default: smoke-cpu
+      dataset_dir:
+        description: "Folder containing train.jsonl and val.jsonl"
+        required: true
+        default: "datasets/current"
+      base_model:
+        description: "HuggingFace base model id"
+        required: true
+        default: "Qwen/Qwen2.5-0.5B-Instruct"
+      method:
+        description: "Training method"
+        type: choice
+        options: [qlora, lora]
+        default: qlora
+      epochs:
+        description: "Number of epochs"
+        required: true
+        default: "3"
+      version:
+        description: "Model version label (leave empty for auto)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-cpu:
+    name: CPU smoke test (validate pipeline only)
+    if: inputs.runner == 'smoke-cpu'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run CPU smoke pipeline
+        run: bash scripts/training/smoke_pipeline.sh
+
+  train-gpu:
+    name: Train on self-hosted GPU runner
+    if: inputs.runner == 'self-hosted-gpu'
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Render training scripts
+        run: |
+          python3 scripts/training/render_assets.py --out build/training \
+            --base-model "${{ inputs.base_model }}" --method "${{ inputs.method }}" \
+            --epochs "${{ inputs.epochs }}"
+      - name: Validate dataset quality gate
+        run: |
+          python3 scripts/training/validate_dataset.py \
+            --dataset-dir "${{ inputs.dataset_dir }}" --out-card build/dataset-card.json
+      - name: Install training requirements
+        run: python3 -m pip install -r build/training/requirements.txt
+      - name: Train LoRA/QLoRA and merge adapter
+        run: |
+          python3 build/training/train_lora.py \
+            --model "${{ inputs.base_model }}" \
+            --dataset-dir "${{ inputs.dataset_dir }}" \
+            --output-dir build/output \
+            --method "${{ inputs.method }}" \
+            --epochs "${{ inputs.epochs }}" \
+            --merge
+      - name: Convert to GGUF and quantize Q4_K_M
+        run: |
+          MERGED_DIR=build/output/merged OUT_DIR=build/gguf LLAMA_CPP_DIR=build/llama.cpp \
+          OUT_NAME=nucleus-specialized-Q4_K_M.gguf bash build/training/merge_to_gguf.sh
+      - name: Register model candidate in manifest
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then VERSION="v$(date -u +%Y%m%d)-r${GITHUB_RUN_NUMBER}"; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          DATASET_SHA="$(python3 -c "import json; print(json.load(open('build/dataset-card.json'))['trainSha256'])")"
+          python3 scripts/models/update_manifest.py \
+            --manifest build/manifest.json \
+            --gguf build/gguf/nucleus-specialized-Q4_K_M.gguf \
+            --version "$VERSION" --base-model "${{ inputs.base_model }}" \
+            --method "${{ inputs.method }}" --dataset-sha "$DATASET_SHA" \
+            --notes "automated training run ${GITHUB_RUN_ID}"
+      - name: Upload model bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-bundle
+          path: |
+            build/gguf/*.gguf
+            build/manifest.json
+            build/dataset-card.json
+            build/output/training_summary.json
+          if-no-files-found: error
+          retention-days: 14

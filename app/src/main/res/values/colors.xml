@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nucleus_primary">#FF3B82F6</color>
+    <color name="nucleus_dark">#FF0F172A</color>
+    <color name="nucleus_accent">#FF06B6D4</color>
+</resources>

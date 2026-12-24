@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0F172A; color: #F1F5F9; font-family: -apple-system, 'Segoe UI', sans-serif; overflow: hidden; width: 100vw; height: 100vh; }
+  #chart { width: 100%; height: calc(100vh - 44px); }
+  #info { position: fixed; top: 0; left: 0; right: 0; height: 44px; background: rgba(15,23,42,0.95); border-bottom: 1px solid #334155; padding: 6px 12px; font-size: 13px; z-index: 10; display: flex; align-items: center; gap: 16px; }
+  #info .sym { color: #60A5FA; font-weight: 700; font-size: 15px; }
+  #info .tf { color: #22D3EE; font-weight: 600; }
+  #info .price { color: #F1F5F9; font-weight: 700; font-size: 15px; }
+  #info .change { font-size: 12px; }
+  .up { color: #22C55E !important; }
+  .down { color: #EF4444 !important; }
+</style>
+<script src="lightweight-charts.js"></script>
+</head>
+<body>
+<div id="info">
+  <span class="sym" id="sym">—</span>
+  <span class="tf" id="tf">—</span>
+  <span class="price" id="price">—</span>
+  <span class="change" id="change">—</span>
+</div>
+<div id="chart"></div>
+<script>
+var chart = LightweightCharts.createChart(document.getElementById('chart'), {
+  layout: { background: { type: 'solid', color: '#0F172A' }, textColor: '#CBD5E1', fontSize: 11 },
+  grid: { vertLines: { color: '#1E293B' }, horzLines: { color: '#1E293B' } },
+  crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+  rightPriceScale: { borderColor: '#334155', scaleMargins: { top: 0.1, bottom: 0.1 } },
+  timeScale: { borderColor: '#334155', timeVisible: true, secondsVisible: false, rightOffset: 5, barSpacing: 8 },
+  handleScroll: true, handleScale: true
+});
+
+var series = chart.addCandlestickSeries({
+  upColor: '#22C55E', downColor: '#EF4444',
+  borderUpColor: '#16A34A', borderDownColor: '#DC2626',
+  wickUpColor: '#22C55E', wickDownColor: '#EF4444',
+  priceLineVisible: true, priceLineColor: '#60A5FA'
+});
+
+var markers = [];
+var lastCandle = null;
+var firstCandle = null;
+
+window.Android = {
+  setSymbol: function(s, tf) {
+    document.getElementById('sym').textContent = s;
+    document.getElementById('tf').textContent = tf;
+  },
+
+  // ضبط كل الشموع دفعة واحدة — هذا هو الإصلاح الأساسي
+  setCandles: function(jsonStr) {
+    try {
+      var data = JSON.parse(jsonStr);
+      if (!data || !data.length) return;
+      // ترتيب تصاعدي حسب الوقت (مطلوب لـ Lightweight Charts)
+      data.sort(function(a, b) { return a.time - b.time; });
+      series.setData(data);
+      firstCandle = data[0];
+      lastCandle = data[data.length - 1];
+      // تحديث السعر
+      var priceEl = document.getElementById('price');
+      var changeEl = document.getElementById('change');
+      var close = lastCandle.close;
+      priceEl.textContent = close.toFixed(2);
+      var change = close - firstCandle.open;
+      var pct = (change / firstCandle.open * 100).toFixed(2);
+      if (change >= 0) {
+        priceEl.className = 'price up';
+        changeEl.textContent = '+' + change.toFixed(2) + ' (' + pct + '%)';
+        changeEl.className = 'change up';
+      } else {
+        priceEl.className = 'price down';
+        changeEl.textContent = change.toFixed(2) + ' (' + pct + '%)';
+        changeEl.className = 'change down';
+      }
+      chart.timeScale().fitContent();
+    } catch(e) {
+      console.error('setCandles error:', e);
+    }
+  },
+
+  // تحديث شمعة واحدة (للبيانات الحية)
+  addCandle: function(time, open, high, low, close) {
+    series.update({ time: time, open: open, high: high, low: low, close: close });
+    lastCandle = { time: time, open: open, high: high, low: low, close: close };
+    if (!firstCandle) firstCandle = lastCandle;
+    var priceEl = document.getElementById('price');
+    priceEl.textContent = close.toFixed(2);
+  },
+
+  addMarker: function(time, type, price, text) {
+    markers.push({
+      time: time,
+      position: type === 'buy' ? 'belowBar' : 'aboveBar',
+      color: type === 'buy' ? '#22C55E' : '#EF4444',
+      shape: type === 'buy' ? 'arrowUp' : 'arrowDown',
+      text: text || (type === 'buy' ? 'شراء' : 'بيع')
+    });
+    series.setMarkers(markers);
+  },
+
+  clear: function() {
+    markers.length = 0;
+    series.setMarkers([]);
+    series.setData([]);
+    firstCandle = null;
+    lastCandle = null;
+  },
+
+  fitContent: function() {
+    chart.timeScale().fitContent();
+  },
+
+  resize: function() {
+    chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 44 });
+  }
+};
+
+window.addEventListener('resize', function() {
+  chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 44 });
+});
+chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 44 });
+</script>
+</body>
+</html>

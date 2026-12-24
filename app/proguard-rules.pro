@@ -1,0 +1,4 @@
+-keep class com.ainucleus.studio.engine.native_.** { *; }
+-keepclassmembers class com.ainucleus.studio.engine.native_.** { native <methods>; }
+-dontwarn org.apache.poi.**
+-dontwarn com.tom_roush.**
