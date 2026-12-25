@@ -1,5 +1,6 @@
 package com.ainucleus.studio.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -14,5 +15,7 @@ data class ModelEntity(
     val isActive: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    /** آخر فحص سلامة عميق ناجح/منفّذ (0 = لم يُفحص بعد). */
+    @ColumnInfo(defaultValue = "0") val lastVerifiedAt: Long = 0L
 )

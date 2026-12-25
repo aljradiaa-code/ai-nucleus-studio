@@ -28,8 +28,15 @@
 - **التنزيل والاستيراد**: `ResumableDownloader` يتحقق من ترويسة GGUF بعد اكتمال التنزيل ويحذف `.part` عند فشل البصمة/البنية ويضع الحالة `error` برسالة عربية. `importTrainedModel` يرفض GGUF غير الصالح ويسجّل ملخص GGUF وبصمته في بطاقة المرشح. `promoteVersion` يعيد فحص GGUF ويشترط بقاء SHA-256 مطابقاً لبصمة الاستيراد. `LearningPipelineService` يفحص ملف المرشح قبل تحميله ويرفضه تلقائياً عند التلف (استعادة الأساس + تقطير علاجي).
 - **فحص جماعي**: شاشة «التشخيص» ومكتبة النماذج تتيحان «فحص الكل» ضمن مهمة `JobKind.MODEL_VERIFICATION` (تقدّم لكل نموذج وإجمالي)، و«تحقق» لنموذج واحد.
 - **التقرير**: زر «تشخيص الآن» يشغّل مهمة `JobKind.DIAGNOSTICS` (مع خيار الفحص العميق للترميز/التمثيلات/التوليد)، ويكتب `files/diagnostics_report.txt` القابل للمشاركة/النسخ — دون أي مفاتيح API.
-- **فحوص البناء الآلي**: يظل `ci.yml`/`nightly.yml` يشغّلان `:app:testDebugUnitTest` الذي يضم الآن `IntegrityDiagnosticsTest` (فاحص GGUF، SHA-256، قواعد السلامة، تقييم التشخيص، المنسّق).
+- **فحوص البناء الآلي**: يظل `ci.yml`/`nightly.yml` يشغّلان `:app:testDebugUnitTest` الذي يضم `IntegrityDiagnosticsTest` (فاحص GGUF، SHA-256، قواعد السلامة، تقييم التشخيص، المنسّق) و`DatabaseMigrationTest` (ترحيل 2→3 مع حفظ البيانات ومطابقة 3.json).
 - **التحقق المنشور**: `models/manifest.json` و`publish-model.yml` يحملان SHA-256؛ التطبيق يعتمد `sha256Expected` إن وُجد، وإلا البصمة المرجعية المحفوظة عند أول تنزيل/استيراد (TOFU) مع تحذير.
+
+## قاعدة البيانات والاختبار الحي (المرحلة 6)
+- **الترحيلات**: `data/db/AppMigrations.kt` يعرّف `SQL_x_y` و`MIGRATION_x_y` وخريطة `sqlByEdge` و`ALL`. `AppDatabase` الإصدار 3 يربط `addMigrations(*AppMigrations.ALL)` بلا ترحيل مدمّر. المخططات المُصدَّرة في `app/schemas/.../{2,3}.json` ويجب إيداعها مع أي تغيير مخطط.
+- **حارس CI (`scripts/ci/verify_room_schema.py`)**: يعمل في `ci.yml` و`nightly.yml` و`release.yml` قبل الاختبارات/البناء. يتحقق من إصدار `@Database` ومطابقته لأحدث مخطط، وغياب `fallbackToDestructiveMigration`، واتساق `SQL`/`Migration`/`sqlByEdge` وسلسلة الترحيلات بلا فجوات، ثم يحاكي كل ترحيل عبر sqlite3 ويقارن المخطط الناتج كاملاً مع المخطط الهدف.
+- **Release**: `release.yml` يشغّل حارس المخطط و`:app:testDebugUnitTest` قبل `assembleRelease`/`bundleRelease`، ووسمه الافتراضي `v3.3.0`.
+- **الاختبار الحي النهائي (`scripts/ci/live_test.sh [apk]`)**: يتطلب جهاز adb متصلًا (`adb get-state = device`) وAPK تصحيح قابل للتصحيح (`run-as`). الخطوات: تثبيت، تشغيل والتحقق من غياب `FATAL EXCEPTION`، سحب قاعدة v3 الجديدة والتحقق من المخطط كاملاً وبصمة `room_master_table`، ثم حقن قاعدة v2 مبنية من `2.json` مع بيانات (نموذج/تقييم/إصدار) وإعادة التشغيل للتحقق من ترحيل Room الحي 2→3 وحفظ البيانات وتحديث البصمة. عند عدم توفر جهاز يخرج السكربت برسالة عربية واضحة دون تعديل أي شيء.
+- **التشغيل المحلي عند غياب NDK**: يُستخدم `app/build/manual-jniLibs/arm64-v8a/libainucleus_jni.so` مؤقتاً في `app/src/main/jniLibs/arm64-v8a/` مع تخطي مهمتي CMake (`-x configureCMakeDebug[arm64-v8a] -x buildCMakeDebug[arm64-v8a]`)، والبناء الرسمي الكامل عبر GitHub Actions.
 
 ## مجموعة العينة
 `datasets/sample/` (13 تدريب / 3 تحقق) تُستخدم للتحقق السريع من المسارات وجدولة الفحوص. التدريب الحقيقي يستخدم `datasets/current/`.

@@ -77,7 +77,15 @@ class ModelIntegrityService(private val app: AIApplication) {
                 null
             )
         }
-        verifyFile(path, version.sha256, null, onProgress)
+        val result = verifyFile(path, version.sha256, version.sizeBytes.takeIf { it > 0 }, onProgress)
+        if (version.id > 0) {
+            val updated = version.copy(
+                sizeBytes = result.fileSize ?: version.sizeBytes,
+                lastVerifiedAt = System.currentTimeMillis()
+            )
+            if (updated != version) runCatching { app.database.versionDao().update(updated) }
+        }
+        result
     }
 
     suspend fun verifyFile(
@@ -179,13 +187,16 @@ class ModelIntegrityService(private val app: AIApplication) {
         val newErr = if (report.status == HealthStatus.CORRUPTED || report.status == HealthStatus.MISSING) {
             report.issues.filter { it.critical }.joinToString("؛ ") { it.messageAr }.takeIf { it.isNotBlank() }
         } else null
-        val changed = newStatus != current.status || newSha != current.sha256Actual || newErr != current.errorMessage
+        val newVerifiedAt = if (report.status == HealthStatus.UNVERIFIED) current.lastVerifiedAt else report.checkedAt
+        val changed = newStatus != current.status || newSha != current.sha256Actual ||
+            newErr != current.errorMessage || newVerifiedAt != current.lastVerifiedAt
         if (changed) {
             dao.update(
                 current.copy(
                     status = newStatus,
                     sha256Actual = newSha,
                     errorMessage = newErr,
+                    lastVerifiedAt = newVerifiedAt,
                     updatedAt = report.checkedAt
                 )
             )

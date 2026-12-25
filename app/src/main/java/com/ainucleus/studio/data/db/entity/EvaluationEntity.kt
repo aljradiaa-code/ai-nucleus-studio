@@ -1,5 +1,6 @@
 package com.ainucleus.studio.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -13,6 +14,8 @@ data class EvaluationEntity(
     val modelId: Long, val modelVersion: String, val evalType: String,
     val totalQuestions: Int, val correctAnswers: Int, val accuracy: Float,
     val avgLatencyMs: Long = 0, val notes: String? = null, val passed: Boolean = false,
+    /** متوسط token-F1 المحسوب حسابياً (v3.3) — يُخزَّن منظّماً بدل الاعتماد على notes فقط. */
+    @ColumnInfo(defaultValue = "0") val f1Score: Float = 0f,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -25,5 +28,10 @@ data class ModelVersionEntity(
     val parentVersion: Int? = null, val trainingMethod: String? = null,
     val datasetId: Long? = null, val filePath: String? = null,
     val sha256: String? = null, val status: String = "current",
-    val notes: String? = null, val createdAt: Long = System.currentTimeMillis()
+    val notes: String? = null,
+    /** حجم ملف الإصدار بالبايت (v3.3). */
+    @ColumnInfo(defaultValue = "0") val sizeBytes: Long = 0L,
+    /** آخر فحص سلامة لملف الإصدار (v3.3). */
+    @ColumnInfo(defaultValue = "0") val lastVerifiedAt: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis()
 )

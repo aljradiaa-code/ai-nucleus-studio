@@ -47,7 +47,7 @@
 | `app/src/main/assets/training/*` | `train_lora.py`, `merge_to_gguf.sh`, `requirements.txt`, `README_AR.md` |
 | `app/src/test/.../DistillationLogicTest.kt` | اختبارات التطبيع، الـ JSON غير المثالي، بوابة الجودة، التقسيم |
 
-قاعدة البيانات رُفعت إلى الإصدار 2 (أعمدة جديدة في `training_examples` و`datasets`).
+قاعدة البيانات رُفعت إلى الإصدار 2 (أعمدة جديدة في `training_examples` و`datasets`)، ثم إلى الإصدار 3 في المرحلة 6 (أعمدة `models.lastVerifiedAt` و`model_versions.sizeBytes/lastVerifiedAt` و`evaluations.f1Score` مع ترحيل صريح 2→3 في `AppMigrations`).
 `fallbackToDestructiveMigration` موجود مسبقاً، لذا ترقية التطبيق قد تعيد إنشاء الجداول المحلية
 (النماذج الملفات تبقى على القرص).
 

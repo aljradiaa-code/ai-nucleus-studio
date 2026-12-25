@@ -26,6 +26,8 @@ jobs:
         run: python3 scripts/training/validate_training_assets.py
       - name: Compile Python automation scripts
         run: python3 -m py_compile scripts/training/render_assets.py scripts/training/validate_dataset.py scripts/models/update_manifest.py scripts/selftest_automation.py
+      - name: Verify Room database schema & migrations
+        run: python3 scripts/ci/verify_room_schema.py
 
   android:
     name: Android unit tests & debug APK
@@ -56,7 +58,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-reports
-          path: app/build/reports/tests/
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload debug APK

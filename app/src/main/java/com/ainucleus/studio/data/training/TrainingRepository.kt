@@ -363,7 +363,8 @@ class TrainingRepository(private val app: AIApplication) {
                 modelId = model.id, versionLabel = model.version, versionCode = 0,
                 trainingMethod = "base", datasetId = null, filePath = model.filePath,
                 sha256 = model.sha256Actual ?: runCatching { sha256File(f) }.getOrNull(),
-                status = "current", notes = "الإصدار الأساس قبل أول استيراد"
+                status = "current", notes = "الإصدار الأساس قبل أول استيراد",
+                sizeBytes = f.length()
             )
         )
     }
@@ -386,7 +387,8 @@ class TrainingRepository(private val app: AIApplication) {
             modelId = model.id, versionLabel = "v$newCode", versionCode = newCode,
             parentVersion = latest?.versionCode, trainingMethod = method, datasetId = datasetId,
             filePath = file.absolutePath, sha256 = sha, status = "candidate",
-            notes = "مرشح مستورد من مختبر التدريب: $originalName — $ggufSummary"
+            notes = "مرشح مستورد من مختبر التدريب: $originalName — $ggufSummary",
+            sizeBytes = file.length()
         )
         val id = versionDao.insert(v)
         app.database.evolutionDao().insert(
@@ -415,13 +417,15 @@ class TrainingRepository(private val app: AIApplication) {
         version.sha256?.takeIf { it.isNotBlank() }?.let { expected ->
             require(sha.equals(expected, ignoreCase = true)) { "بصمة ملف المرشح غير مطابقة للبصمة المسجلة — الملف تغيّر بعد الاستيراد" }
         }
+        val now = System.currentTimeMillis()
+        versionDao.update(version.copy(sizeBytes = file.length(), lastVerifiedAt = now))
         versionDao.supersedeOthers(modelId, versionId)
         versionDao.setStatus(versionId, "current")
         app.database.modelDao().update(
             model.copy(
                 filePath = file.absolutePath, sha256Actual = sha, expectedSizeBytes = file.length(),
                 downloadedBytes = file.length(), version = version.versionLabel, status = "verified",
-                errorMessage = null, updatedAt = System.currentTimeMillis()
+                errorMessage = null, lastVerifiedAt = now, updatedAt = now
             )
         )
         app.database.evolutionDao().insert(
@@ -432,7 +436,7 @@ class TrainingRepository(private val app: AIApplication) {
                 severity = "success"
             )
         )
-        version.copy(status = "current")
+        version.copy(status = "current", sizeBytes = file.length(), lastVerifiedAt = now)
     }
 
     /** رفض مرشح: يبقى الإصدار النشط (الأساس) كما هو ويُحفظ المرشح في السجل بحالة rejected. */

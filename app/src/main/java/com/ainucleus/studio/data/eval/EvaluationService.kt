@@ -274,7 +274,8 @@ class EvaluationService(
         app.database.evalDao().insert(EvaluationEntity(
             modelId = modelId, modelVersion = modelVersion, evalType = evalType,
             totalQuestions = result.total, correctAnswers = result.correct, accuracy = result.accuracy,
-            avgLatencyMs = result.avgLatencyMs, notes = notes, passed = result.passed
+            avgLatencyMs = result.avgLatencyMs, notes = notes, passed = result.passed,
+            f1Score = if (hasMetrics) result.avgTokenF1 else 0f
         ))
     }
 

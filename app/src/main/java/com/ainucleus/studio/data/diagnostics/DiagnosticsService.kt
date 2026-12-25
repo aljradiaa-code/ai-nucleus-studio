@@ -57,7 +57,8 @@ class DiagnosticsService(
                 fileSizeBytes = r.fileSize,
                 sha256Short = (r.sha256Actual ?: r.sha256Expected)?.take(16),
                 hashChecked = r.hashChecked,
-                gguf = r.ggufInfo
+                gguf = r.ggufInfo,
+                lastVerifiedAt = m.lastVerifiedAt
             )
         }
         val activeSummary = models.firstOrNull { it.isActive }?.let { active -> summaries.firstOrNull { it.id == active.id } }

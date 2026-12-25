@@ -57,13 +57,15 @@ data class ModelHealthSummary(
     val fileSizeBytes: Long?,
     val sha256Short: String?,
     val hashChecked: Boolean,
-    val gguf: GgufInspector.GgufInfo?
+    val gguf: GgufInspector.GgufInfo?,
+    val lastVerifiedAt: Long = 0L
 ) {
     val labelAr: String get() = healthStatus.labelAr
     fun summaryAr(): String = buildString {
         append(name).append(' ').append(version).append(" — ").append(labelAr)
         if (healthStatus == HealthStatus.HEALTHY && !hashChecked) append(" (فحص سريع)")
         gguf?.let { append(" — ").append(it.summaryAr()) }
+        if (lastVerifiedAt > 0) append(" — آخر فحص ").append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(lastVerifiedAt)))
         if (issues.isNotEmpty()) append(" — ").append(issues.joinToString("؛ "))
     }
 }

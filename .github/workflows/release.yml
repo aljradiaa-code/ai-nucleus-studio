@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing or new tag/release name (e.g. v3.0.0)"
+        description: "Existing or new tag/release name (e.g. v3.3.0)"
         required: true
-        default: "v3.0.0"
+        default: "v3.3.0"
 
 permissions:
   contents: write
@@ -37,6 +37,10 @@ jobs:
           echo "Using $SDKM"
           yes | "$SDKM" --licenses >/dev/null || true
           "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+      - name: Verify Room schema & run unit tests
+        run: |
+          python3 scripts/ci/verify_room_schema.py
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
       - name: Build release APK and AAB
         run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
       - name: Collect artifacts and checksums

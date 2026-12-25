@@ -1,14 +1,14 @@
 # AI Nucleus Studio
 
-مختبر تعلّم وتقطير ونماذج لغوية صغيرة على الجهاز، مع محاكاة تداول ورقي وتحليل فني وتصدير بيانات تدريب QLoRA/LoRA جاهزة لـ Colab. الإصدار الحالي **3.0.0** (`versionCode 14`).
+مختبر تعلّم وتقطير ونماذج لغوية صغيرة على الجهاز، مع محاكاة تداول ورقي وتحليل فني وتصدير بيانات تدريب QLoRA/LoRA جاهزة لـ Colab. الإصدار الحالي **3.3.0** (`versionCode 17`).
 
 > سياسة المشروع: بحث/تعليم ومحاكاة ورقية فقط — **لا تنفيذ صفقات حقيقية**، ولا نظرة مستقبلية في الباكتست، ولا تدريب على مجموعة التحقق، مع بوابة مراجعة بشرية قبل ترقية أي نموذج.
 
 ## البناء السحابي (بدون NDK على الهاتف)
 كل عمليات البناء والاختبار والتدريب الثقيل تتم عبر GitHub Actions:
 
-- **CI** (`.github/workflows/ci.yml`): فحص سكربتات التدريب + اختبارات الوحدة + بناء `app-debug.apk` مع JNI/CMake ورفعه كـ Artifact.
-- **Release APK** (`.github/workflows/release.yml`): عند دفع وسم `v*` يبني APK/AAB وينشر Release مع `SHA256SUMS.txt`.
+- **CI** (`.github/workflows/ci.yml`): فحص سكربتات التدريب + حارس مخطط Room وترحيلاته (`scripts/ci/verify_room_schema.py`) + اختبارات الوحدة (منها `DatabaseMigrationTest` و`IntegrityDiagnosticsTest`) + بناء `app-debug.apk` مع JNI/CMake ورفعه كـ Artifact.
+- **Release APK** (`.github/workflows/release.yml`): عند دفع وسم `v*` يشغّل حارس المخطط والاختبارات ثم يبني APK/AAB وينشر Release مع `SHA256SUMS.txt`.
 - **Train LoRA/QLoRA** (`.github/workflows/train-lora.yml`): يدعم وضع Smoke على CPU، أو تدريباً حقيقياً على Runner خاص بوسم `self-hosted-gpu`، ويرفع `merged-model` و`model-bundle`.
 - **Export GGUF** (`.github/workflows/export-gguf.yml`): يحوّل `merged-model` من run تدريب محدد إلى GGUF Q4_K_M ويسجّل مرشحاً في manifest.
 - **Dataset Build & Gate** (`.github/workflows/dataset-build.yml`): يتحقق من بوابة جودة البيانات ويصدّر `dataset-card`.
@@ -24,10 +24,14 @@
 - `scripts/training/validate_dataset.py`: بوابة جودة لـ `train.jsonl`/`val.jsonl` (أدوار، فراغ، تكرار، تسرّب train/val، نسبة التحقق).
 - `scripts/models/update_manifest.py`: التحقق من ترويسة `GGUF` وحساب SHA-256 والتسجيل في الـ manifest.
 - `scripts/training/smoke_pipeline.sh`: اختبار سريع كامل لخط التدريب بدون مكتبات ثقيلة.
+- `scripts/ci/verify_room_schema.py`: حارس مخطط Room والترحيلات (محاكاة sqlite3 كاملة لكل ترحيل).
+- `scripts/ci/live_test.sh`: الاختبار الحي النهائي على جهاز adb (تثبيت + تشغيل + فحص أعطال + قاعدة v3 + ترحيل حي 2→3 بحفظ البيانات).
 
 ## الاختبارات
-- `./gradlew :app:testDebugUnitTest` (شامل اختبارات منطق التقطير والتقسيم والتداول والأدوات).
+- `./gradlew :app:testDebugUnitTest` (140 اختبار وحدة: منطق التقطير والتقسيم والتداول والأدوات، فاحص GGUF وسلامة النماذج والتشخيص، وترحيل قاعدة البيانات 2→3 عبر sqlite-jdbc).
 - `python3 scripts/training/validate_training_assets.py`.
+- `python3 scripts/ci/verify_room_schema.py`.
+- `scripts/ci/live_test.sh` (يتطلب جهاز adb متصلًا وAPK تصحيح).
 
 ## التوثيق
 - `TRAINING_LAB.md` — دليل مختبر التدريب.

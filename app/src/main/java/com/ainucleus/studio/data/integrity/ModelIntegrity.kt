@@ -57,7 +57,8 @@ data class FileCheckResult(
     val ok: Boolean,
     val issues: List<IntegrityIssue>,
     val sha256: String?,
-    val ggufInfo: GgufInspector.GgufInfo?
+    val ggufInfo: GgufInspector.GgufInfo?,
+    val fileSize: Long? = null
 ) {
     val messageAr: String get() = issues.filter { it.critical }.joinToString("؛ ") { it.messageAr }.ifBlank { "سليم" }
 }
@@ -176,7 +177,7 @@ object ModelIntegrity {
         val issues = mutableListOf<IntegrityIssue>()
         if (!probe.exists) {
             issues += IntegrityIssue("FILE_MISSING", "الملف مفقود", true)
-            return FileCheckResult(false, issues, probe.sha256, probe.gguf?.info)
+            return FileCheckResult(false, issues, probe.sha256, probe.gguf?.info, null)
         }
         if (probe.size < MIN_MODEL_BYTES) {
             issues += IntegrityIssue("FILE_TOO_SMALL", "حجم الملف ${probe.size} بايت أصغر من الحد الأدنى", true)
@@ -199,7 +200,7 @@ object ModelIntegrity {
                 issues += IntegrityIssue("GGUF_NO_TENSORS", "ملف GGUF بلا موترات", true)
             }
         }
-        return FileCheckResult(issues.none { it.critical }, issues, probe.sha256, probe.gguf?.info)
+        return FileCheckResult(issues.none { it.critical }, issues, probe.sha256, probe.gguf?.info, probe.size)
     }
 
     fun sha256Hex(bytes: ByteArray): String =

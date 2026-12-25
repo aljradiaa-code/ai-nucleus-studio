@@ -23,6 +23,8 @@ jobs:
           python-version: "3.11"
       - name: Validate training assets
         run: python3 scripts/training/validate_training_assets.py
+      - name: Verify Room database schema & migrations
+        run: python3 scripts/ci/verify_room_schema.py
       - name: Validate sample dataset gate
         run: |
           python3 scripts/training/validate_dataset.py \
@@ -60,6 +62,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nightly-test-reports
-          path: app/build/reports/tests/
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 7
