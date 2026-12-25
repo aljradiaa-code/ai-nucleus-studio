@@ -4,7 +4,7 @@
 
 ## الحالة الحالية (آخر تحديث: 2026-12-25)
 - **الإصدار:** `3.3.0` (`versionCode 17`) — انتهت المراحل 0–6 بالكامل.
-- **آخر إيداع:** `17343ca refactor(database): add Room migration 2->3, CI schema guard and live test (phase 6)` على `main`، والمستودع متزامن مع `origin/main`:
+- **آخر إيداع كود (المرحلة 6):** `17343ca refactor(database): add Room migration 2->3, CI schema guard and live test (phase 6)` على `main`، ثم إيداع/إيداعات توثيقية لذاكرة المشروع فوقه (`git log -3`)، والمستودع متزامن مع `origin/main`:
   `https://github.com/aljradiaa-code/ai-nucleus-studio.git`
 - **البناء الرسمي على GitHub:** CI run `51715061816` **نجح** (`success`) للالتزام `17343ca` — كل الاختبارات (140/140) + `app-debug.apk` مبني فعلياً بـ NDK/CMake وJNI.
   https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51715061816

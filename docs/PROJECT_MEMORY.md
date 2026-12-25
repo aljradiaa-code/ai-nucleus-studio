@@ -27,7 +27,7 @@
 |---|---|
 | الإصدار | **3.3.0** — `versionCode 17` (`app/build.gradle.kts`) |
 | الفرع | `main` متزامن مع `origin/main` (0 ahead / 0 behind) |
-| آخر إيداع | `17343ca refactor(database): add Room migration 2->3, CI schema guard and live test (phase 6)` |
+| آخر إيداع كود | `17343ca refactor(database): add Room migration 2->3, CI schema guard and live test (phase 6)` (ثم إيداع/إيداعات توثيقية لذاكرة المشروع فوقه — راجع `git log -3`) |
 | المستودع | `https://github.com/aljradiaa-code/ai-nucleus-studio.git` · `gh` مسجّل باسم `aljradiaa-code` (scopes: gist, read:org, repo, workflow) |
 | حالة المراحل | **0–6 منجزة** وفق الجدول الزمني المحدّث |
 | الاختبارات | **140/140 ناجحة، 0 فشل، 0 أخطاء** (16 فئة) |
