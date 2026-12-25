@@ -19,8 +19,38 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+
+/** خطأ HTTP من المعلم برسالة عربية جاهزة للعرض دون كشف جسم الاستجابة الخام. */
+class TeacherApiException(
+    val statusCode: Int,
+    val retryable: Boolean,
+    val serverMessage: String? = null
+) : IOException(TeacherErrorMessages.forStatus(statusCode))
+
+object TeacherErrorMessages {
+    fun forStatus(code: Int): String = when (code) {
+        400 -> "طلب غير صالح لخدمة المعلم (HTTP 400). تحقق من اسم النموذج وإعدادات الطلب."
+        401, 403 -> "مفتاح API غير صحيح أو غير مصرح به (HTTP $code). تحقق من المفتاح في إعدادات المعلم."
+        404 -> "عنوان API أو اسم النموذج غير صحيح (HTTP 404)."
+        408 -> "انتهت مهلة خدمة المعلم (HTTP 408). حاول مجدداً."
+        429 -> "المعلم مشغول حالياً (HTTP 429: تجاوز حد الطلبات). انتظر قليلاً ثم أعد المحاولة."
+        in 500..599 -> "خدمة المعلم تواجه عطلاً مؤقتاً (HTTP $code). حاول لاحقاً."
+        else -> "فشل طلب المعلم (HTTP $code)."
+    }
+
+    fun describe(e: Throwable): String = when (e) {
+        is TeacherApiException -> e.message ?: forStatus(e.statusCode)
+        is SocketTimeoutException -> "انتهت مهلة الاتصال بخدمة المعلم. تحقق من الاتصال أو جرّب لاحقاً."
+        is UnknownHostException -> "تعذّر الوصول إلى خادم المعلم. تحقق من الاتصال بالإنترنت وعنوان API."
+        is IOException -> e.message?.takeIf { msg -> msg.any { it in '\u0600'..'\u06FF' } }
+            ?: "تعذّر الاتصال بخدمة المعلم. تحقق من الاتصال بالإنترنت ثم أعد المحاولة."
+        else -> e.message?.takeIf { it.isNotBlank() } ?: "فشل الاتصال بخدمة المعلم."
+    }
+}
 
 class TeacherService(private val app: AIApplication, private val settings: SettingsRepository) {
     // تعطيل followRedirects لتجنب "Too many follow-up requests"
@@ -57,21 +87,21 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
         return url
     }
 
+    /** اختبار اتصال خفيف: محاولة واحدة فقط ولا يستهلك إلا طلباً واحداً من الميزانية. */
     suspend fun testConnection(): Result<String> = withContext(Dispatchers.IO) {
-        try { Result.success(chat(listOf(ChatMessage("user", "قل: متصل")))) }
-        catch (e: Exception) { Log.e(TAG, "connection failed", e); Result.failure(e) }
+        try { Result.success(chat(listOf(ChatMessage("user", "قل: متصل")), maxAttempts = 1)) }
+        catch (e: Exception) { Log.e(TAG, "connection failed: ${e.message}"); Result.failure(IOException(TeacherErrorMessages.describe(e), e)) }
     }
 
     suspend fun chat(
         messages: List<ChatMessage>,
         temperature: Double = 0.7,
-        maxTokens: Int? = null
+        maxTokens: Int? = null,
+        maxAttempts: Int = 3
     ): String = withContext(Dispatchers.IO) {
         val key = settings.teacherApiKey
         require(key.isNotBlank()) { "مفتاح API غير مُعد." }
-        if (!tryConsumeRequest()) {
-            throw IOException("تم استهلاك ميزانية طلبات المعلم لهذه الجلسة (${maxRequestsPerSession}). أعد فتح التطبيق أو اضغط «تصفير العدّاد».")
-        }
+        val attempts = maxAttempts.coerceIn(1, 5)
 
         val apiUrl = buildApiUrl()
         val body = JSONObject().apply {
@@ -84,7 +114,11 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
         }.toString()
 
         var lastError: IOException? = null
-        for (attempt in 0..2) {
+        for (attempt in 0 until attempts) {
+            // تُحسب كل محاولة شبكة فعلية على الميزانية (وليس كل استدعاء منطقي) حتى لا تتضاعف الطلبات خارج العدّاد.
+            if (!tryConsumeRequest()) {
+                throw IOException("تم استهلاك ميزانية طلبات المعلم لهذه الجلسة ($maxRequestsPerSession). أعد فتح التطبيق أو اضغط «تصفير العدّاد».")
+            }
             try {
                 val req = Request.Builder()
                     .url(apiUrl)
@@ -103,23 +137,24 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
                             raw.take(800)
                         }
                     }
-                    val retryable = resp.code == 429 || resp.code >= 500
-                    val err = IOException("API ${resp.code}: ${raw.take(300)}")
-                    if (!retryable || attempt == 2) throw err
+                    val code = resp.code
+                    val retryable = code == 429 || code >= 500
+                    val err = TeacherApiException(code, retryable, raw.take(300))
+                    Log.w(TAG, "API error HTTP $code (attempt ${attempt + 1}/$attempts): ${raw.take(200)}")
+                    if (!retryable || attempt == attempts - 1) throw err
                     lastError = err
                     val retryAfter = resp.header("Retry-After")?.toLongOrNull()?.times(1000L) ?: (700L shl attempt)
-                    Log.w(TAG, "API error ${resp.code}, retry in ${retryAfter}ms")
-                    try { Thread.sleep(retryAfter.coerceAtMost(5000L)) } catch (_: InterruptedException) { throw err }
+                    try { Thread.sleep(retryAfter.coerceAtMost(5000L)) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); throw err }
                 }
+            } catch (e: TeacherApiException) {
+                throw e
             } catch (e: IOException) {
-                // لا نعيد المحاولة في أخطاء 4xx (مفتاح/نموذج خاطئ) أو عند انتهاء المحاولات
-                val em = e.message ?: ""
-                if (attempt == 2 || (em.contains("API 4") && !em.contains("429"))) throw e
                 lastError = e
-                if (attempt < 2) try { Thread.sleep(800L shl attempt) } catch (_: InterruptedException) { throw e }
+                if (attempt == attempts - 1) throw IOException(TeacherErrorMessages.describe(e), e)
+                try { Thread.sleep(800L shl attempt) } catch (ie: InterruptedException) { Thread.currentThread().interrupt(); throw IOException(TeacherErrorMessages.describe(e), e) }
             }
         }
-        throw lastError ?: IOException("فشل الاتصال بالمعلم")
+        throw IOException(TeacherErrorMessages.describe(lastError ?: IOException("فشل الاتصال بالمعلم")))
     }
 
     /** توليد أمثلة تعليمية عامة (بدون مصدر) — يُستخدم في تبويب المعلم */
