@@ -25,20 +25,20 @@
 
 | العنصر | القيمة |
 |---|---|
-| الإصدار | **3.3.0** — `versionCode 17` (`app/build.gradle.kts`) |
+| الإصدار | **3.3.1** — `versionCode 18` (`app/build.gradle.kts`) |
 | الفرع | `main` متزامن مع `origin/main` (0 ahead / 0 behind) |
-| آخر إيداع كود | `17343ca refactor(database): add Room migration 2->3, CI schema guard and live test (phase 6)` (ثم إيداع/إيداعات توثيقية لذاكرة المشروع فوقه — راجع `git log -3`) |
+| آخر إيداع كود | `fc0fa29 fix(version): bump to 3.3.1 and document usability and performance fixes` (فوق 5 إيداعات إصلاح: `4efa957` ثم `79b4c58` ثم `88f1f5c` ثم `4084e69` ثم `a5b7632`) |
 | المستودع | `https://github.com/aljradiaa-code/ai-nucleus-studio.git` · `gh` مسجّل باسم `aljradiaa-code` (scopes: gist, read:org, repo, workflow) |
-| حالة المراحل | **0–6 منجزة** وفق الجدول الزمني المحدّث |
-| الاختبارات | **140/140 ناجحة، 0 فشل، 0 أخطاء** (16 فئة) |
-| CI الرسمي | Run `51715061816` **نجح** للالتزام `17343ca` — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51715061816 |
-| مدة CI (وظيفة الأندرويد) | 5د 48ث تقريباً (اختبارات + بناء Kotlin/JNI/CMake + رفع APK) |
-| APK الرسمي المنزّل | 106 MB · `versionName 3.3.0` / `versionCode 17` · SHA-256 `c0a44a5be62099970968b169ebc5cd30a66c07280bd9e25af10660124c3a21d0` |
-| مسار APK | `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.3.0-debug.apk` ونسخة للتثبيت اليدوي في `/sdcard/Download/ai-nucleus-studio-v3.3.0-debug.apk` |
+| حالة المراحل | **0–6 منجزة** وفق الجدول الزمني المحدّث + إصلاحات v3.3.1 |
+| الاختبارات | **152/152 ناجحة، 0 فشل، 0 أخطاء** (17 فئة) |
+| CI الرسمي | Run `51865816574` **نجح** للالتزام `fc0fa29` — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574 |
+| مدة CI (وظيفة الأندرويد) | 5د 53ث تقريباً (اختبارات + بناء Kotlin/JNI/CMake + رفع APK) |
+| APK الرسمي المنزّل | 106 MB · `versionName 3.3.1` / `versionCode 18` · SHA-256 `a9e88a588a3afb09521bed4e5e17c58cca9d89546e1b567554db53af0736c569` |
+| مسار APK | `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.3.1-debug.apk` ونسخة للتثبيت اليدوي في `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` |
 | الاختبار الحي | **لم يُنفَّذ على الجهاز** — يتوقف على اتصال ADB (غير متصل) |
-| التثبيت على الجهاز | **لم يُثبَّت تحديثاً للنظام** — القديم `com.ainucleus.studio` ما زال مثبتاً؛ التثبيت الصامت مرفوض من uid التطبيق (`SecurityException: INTERACT_ACROSS_USERS_FULL`) |
+| التثبيت على الجهاز | **لم يُثبَّت تحديثاً للنظام** — المثبت `com.ainucleus.studio` ما زال v3.3.0؛ التثبيت الصامت مرفوض من uid التطبيق (`SecurityException: INTERACT_ACROSS_USERS_FULL`) |
 
-**ملاحظة عن الدفع:** سياسة «لا push» القديمة أُلغيت بطلب المستخدم. تم دفع الالتزامات الستة الأخيرة واحداً تلو الآخر (دفعات صغيرة) إلى `origin/main`، والعمليات الوسيطة لـ CI أُلغيت تلقائياً عبر `concurrency group: ci-${{ github.ref }}` وبقيت العملية النهائية الناجحة `51715061816`.
+**ملاحظة عن الدفع:** دُفعت إيداعات v3.3.1 الستة واحداً تلو الآخر (دفعات صغيرة) إلى `origin/main`، والعمليات الوسيطة لـ CI أُلغيت تلقائياً عبر `concurrency group: ci-${{ github.ref }}` وبقيت العملية النهائية الناجحة `51865816574`.
 
 ---
 
@@ -58,7 +58,21 @@
 
 ---
 
-## 4) النسخة الأخيرة v3.3.0 (المرحلة 6) — التغييرات والهدف
+## 4) النسخة الأخيرة v3.3.1 (إصلاحات تجربة الاستخدام والأداء) — فوق المرحلة 6
+
+**الهدف:** إصلاح نقاط الضعف المرصودة عملياً: تمرير القائمة الجانبية، إخفاء مفاتيح API، تغذية راجعة أوضح، اختبار اتصال المعلم بمحاولة واحدة ورسائل عربية، حذف مستندات المعرفة ذرّياً، وتقليص سياق RAG وبرومبت ReAct لتسريع الباكتيست.
+
+- **الواجهة (4efa957):** `AppNavigation.kt` (قائمة جانبية قابلة للتمرير)؛ `CommonComponents.kt` (`SecretTextField`)؛ `SettingsScreen.kt` (إخفاء مفتاح Twelve Data + زر «فتح شاشة التشخيص»)؛ `TeacherScreen.kt` (إخفاء مفتاح المعلم + تعطيل زر الاختبار أثناء التنفيذ).
+- **المعلم (79b4c58):** `TeacherService.kt` (`TeacherApiException`, `TeacherErrorMessages` برسائل عربية، `testConnection` بمحاولة واحدة، محاسبة كل محاولة شبكة على الميزانية) + `TeacherErrorTest.kt` (6 اختبارات).
+- **التغذية الراجعة (88f1f5c):** `ModelStoreScreen.kt` (نتيجة آخر مهمة `MODEL_VERIFICATION`)؛ `SpecializationScreen.kt` (رسالة حفظ)؛ `TrainingScreen.kt` (بطاقة نتيجة التقطير فوق شريط التقدم)؛ `BacktestScreen.kt` (رسالة جاهزية عند اكتمال الفريمات الأربعة).
+- **المعرفة (4084e69):** `KnowledgeRepository.deleteDocument` يحذف المقاطع ثم المستند في `withTransaction` ويعيد عدد المقاطع؛ `AppViewModel.deleteKnowledgeDocument`؛ `KnowledgeScreen.kt` (زر حذف + تأكيد + حالة مكتبة).
+- **الأداء (a5b7632):** `RagService.kt` (`PER_SOURCE_CHARS=600`, `MAX_CONTEXT_CHARS=1800`, `ANSWER_MAX_TOKENS=256`, `buildGroundedContext`); `ReActEngine.kt` (`MAX_OUTPUT_TOKENS=110`، سياق سطر لكل فريم، برومبت مختصر) + اختبارات `RagLogicTest` (+4) و`TradingTest` (+2).
+- **الإصدار (fc0fa29):** `app/build.gradle.kts` 3.3.1/18، `RELEASE_NOTES.md`، `README.md`، `docs/AUTOMATION.md`، `.github/workflows/release.yml` (الوسم الافتراضي v3.3.1).
+- **الاختبارات:** 152/152 (17 فئة) محلياً وعلى CI؛ حارس Room ناجح.
+
+---
+
+## 4-سابق) النسخة v3.3.0 (المرحلة 6) — التغييرات والهدف
 
 **الهدف:** إغلاق الدين التقني لقاعدة البيانات (مخطط منظّم + ترحيل آمن يحفظ بيانات المستخدم)، وتقوية CI بحارس آلي لمخطط Room وترحيلاته، وإضافة اختبار حي نهائي قابل للتكرار على الجهاز، ثم رفع/إصدار الإصدار 3.3.0.
 
@@ -218,7 +232,7 @@ ai-nucleus-studio/  (جذر المستودع)
 
 ---
 
-## 10) الاختبارات (140 اختباراً — 16 فئة)
+## 10) الاختبارات (152 اختباراً — 17 فئة)
 
 | الفئة | العدد | المجال |
 |---|---|---|
@@ -230,17 +244,18 @@ ai-nucleus-studio/  (جذر المستودع)
 | JobManagerTest | 10 | مدير المهام |
 | CsvReaderTest | 8 | قراءة CSV |
 | DistillationLogicTest | 8 | التقطير وبوابة الجودة |
+| TradingTest | 8 | المؤشرات والتداول + ضغط السياق وحد إخراج ReAct |
 | BacktestReplayControllerTest | 7 | إعادة تشغيل الباكتست |
+| RagLogicTest | 7 | منطق RAG وتقليم السياق وحدود الرموز |
 | ModelEntityTest | 6 | كيانات النماذج |
-| TradingTest | 6 | المؤشرات والتداول |
+| TeacherErrorTest | 6 | رسائل أخطاء المعلم العربية والميزانية وعدم تسريب JSON |
 | InferenceGatewayTest | 5 | بوابة الاستدلال |
 | EvalLogicTest | 4 | منطق التقييم |
 | ToolsTest | 4 | الأدوات |
 | ChunkerTest | 3 | تقسيم المستندات |
-| RagLogicTest | 3 | منطق RAG |
-| **الإجمالي** | **140** | 0 فشل / 0 أخطاء |
+| **الإجمالي** | **152** | 0 فشل / 0 أخطاء |
 
-- نتائج آخر تشغيل محلي: `BUILD SUCCESSFUL` (6د 51ث) — 140/140.
+- نتائج آخر تشغيل محلي: `BUILD SUCCESSFUL` — 152/152 (17 فئة).
 - أوامر: `adev ./gradlew :app:testDebugUnitTest --console=plain` من `ai-nucleus-studio/`؛ ملاحظة: `adev` هو الغلاف المتاح على الجهاز (لا تستخدم `./gradlew` مباشرة/`--offline`).
 - اختبارات Python/السكربتات: `python3 scripts/ci/verify_room_schema.py`، `python3 scripts/training/validate_training_assets.py` (يشمل `selftest_automation.py`).
 
@@ -254,7 +269,8 @@ ai-nucleus-studio/  (جذر المستودع)
 - أي push جديد إلى `main` يُشغّل `CI` (`.github/workflows/ci.yml`).
 
 ### 11.2 عملية CI النهائية
-- Run ID: **51715061816** · Workflow: **CI** · الحدث: `push` إلى `main` · الالتزام: `17343caa9bda2f8667002061e5f11fbca3b5ea01` · النتيجة: **success**.
+- **v3.3.1:** Run ID **51865816574** · الالتزام `fc0fa29` · النتيجة **success** (5د 53ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574
+- **v3.3.0 (مرجعي):** Run ID: **51715061816** · Workflow: **CI** · الحدث: `push` إلى `main` · الالتزام: `17343caa9bda2f8667002061e5f11fbca3b5ea01` · النتيجة: **success**.
 - الوظائف:
   1. `Training assets & automation checks` ✓ — `validate_training_assets.py` + `py_compile` + **`verify_room_schema.py`**.
   2. `Android unit tests & debug APK` ✓ (5م 48ث) — JDK 17 + SDK 34 + NDK 26.3.11579264 + CMake 3.22.1 → `:app:testDebugUnitTest` (140 اختباراً) → `:app:assembleDebug` (Kotlin + JNI/CMake) → رفع `unit-test-reports` و`ai-nucleus-studio-debug-apk`.
@@ -324,18 +340,23 @@ ai-nucleus-studio/  (جذر المستودع)
 
 ## 15) الخطوات المقترحة القادمة (بعد هذه الذاكرة)
 
-1. **الاختبار الحي النهائي** عند توصيل ADB: `bash scripts/ci/live_test.sh` ثم توثيق النتيجة (ناجح/فشل + لقطة/سجل).
-2. **تثبيت APK على الجهاز** (يدوياً من `/sdcard/Download` أو عبر ADB).
-3. **اختياري:** تشغيل `Release APK` workflow يدوياً للوسم `v3.3.0` لبناء APK/AAB رسمي ونشره GitHub Release (يتطلب تأكيد المستخدم لأنه ينشئ Release عاماً).
-4. **تحسينات مستقبلية محتملة:** ترقية إصدارات الأكشنات في سير العمل (Node 24)، تعميم `DatabaseMigrationTest` لسلسلة مخططات ديناميكية بدل توقعات 2→3 الثابتة عند إضافة v4، إضافة اختبار حي لواجهة التشخيص عبر uiautomator، وربط تفاصيل آخر فحص في شاشة مكتبة النماذج (اختياري)، وإضافة مسار CI لبناء وتشغيل Android instrumented tests إذا توفر محاكي.
+1. **تثبيت APK v3.3.1 على الجهاز يدوياً** من `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` والتحقق من `versionCode 18` وسلامة الترحيل 2→3.
+2. **الاختبار الحي النهائي** عند توصيل ADB: `bash scripts/ci/live_test.sh` ثم توثيق النتيجة.
+3. **اختياري:** تشغيل `Release APK` workflow يدوياً للوسم `v3.3.1` لبناء APK/AAB رسمي ونشره GitHub Release (يتطلب تأكيد المستخدم لأنه ينشئ Release عاماً).
+4. **تحسينات مستقبلية محتملة:**
+   - استخراج PDF العربي المعكوس (يحتاج مكتبة/منهج RTL-OCR).
+   - بث RAG تدريجي وإيقاف التوليد الفوري.
+   - وضع باكتيست تقني سريع بلا LLM (مقارنة بالوضع الكامل).
+   - ترقية إصدارات الأكشنات في سير العمل (Node 24)، وتعميم `DatabaseMigrationTest` لسلسلة مخططات ديناميكية، واختبار حي لواجهة التشخيص عبر uiautomator.
 
 ---
 
 ## 16) سجل الأدلة السريع
 
-- آخر إيداع: `17343caa9bda2f8667002061e5f11fbca3b5ea01` — شجرة العمل نظيفة قبل حفظ الذاكرة.
-- CI: run `51715061816` success — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51715061816
-- APK: `/sdcard/Download/ai-nucleus-studio-v3.3.0-debug.apk` — SHA-256 `c0a44a5be62099970968b169ebc5cd30a66c07280bd9e25af10660124c3a21d0` — 106 MB — versionName `3.3.0`, versionCode `17`.
-- اختبارات محلية: 140/140 (آخر تشغيل ناجح 2026-12-25).
+- آخر إيداع كود: `fc0fa29` — ثم إيداع توثيق ذاكرة v3.3.1؛ شجرة العمل نظيفة قبل حفظ الذاكرة.
+- إيداعات v3.3.1: `4efa957`, `79b4c58`, `88f1f5c`, `4084e69`, `a5b7632`, `fc0fa29`.
+- CI: run `51865816574` success للالتزام `fc0fa29` — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574 (5د 53ث).
+- APK v3.3.1: `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` — 106 MB — `versionName 3.3.1`, `versionCode 18` — SHA-256 `a9e88a588a3afb09521bed4e5e17c58cca9d89546e1b567554db53af0736c569`.
+- اختبارات محلية: 152/152 في 17 فئة (آخر تشغيل ناجح 2026-12-25).
 - حراس: `✓ حارس مخطط Room نجح: الإصدار 3، الترحيلات [(2, 3)]، العبارات 4`؛ `OK: training assets, synthetic dataset validation, automation self-test`.
-- مخطط Room: `2.json` hash `5732f4cff1a43c679fb6928a2349c141` → `3.json` hash `8af0464adf739905ef10ca95d451b3fd`.
+- مخطط Room: `2.json` hash `5732f4cff1a43c679fb6928a2349c141` → `3.json` hash `8af0464adf739905ef10ca95d451b3fd` (بلا تغيير في v3.3.1).

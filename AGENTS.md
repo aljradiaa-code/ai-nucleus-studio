@@ -3,16 +3,16 @@
 هذا الملف يُقرأ تلقائياً في أي محادثة جديدة. **اقرأ التفاصيل الكاملة أولاً في [`docs/PROJECT_MEMORY.md`](docs/PROJECT_MEMORY.md)**، ثم `RELEASE_NOTES.md` و`docs/ARCHITECTURE.md`.
 
 ## الحالة الحالية (آخر تحديث: 2026-12-25)
-- **الإصدار:** `3.3.0` (`versionCode 17`) — انتهت المراحل 0–6 بالكامل.
-- **آخر إيداع كود (المرحلة 6):** `17343ca refactor(database): add Room migration 2->3, CI schema guard and live test (phase 6)` على `main`، ثم إيداع/إيداعات توثيقية لذاكرة المشروع فوقه (`git log -3`)، والمستودع متزامن مع `origin/main`:
+- **الإصدار:** `3.3.1` (`versionCode 18`) — فوق المراحل 0–6 المكتملة، بإصلاحات تجربة استخدام وأداء RAG/الباكتيست.
+- **آخر إيداع كود:** `fc0fa29 fix(version): bump to 3.3.1 and document usability and performance fixes` على `main` (فوق 5 إيداعات إصلاح: `4efa957`, `79b4c58`, `88f1f5c`, `4084e69`, `a5b7632`)، ثم إيداع توثيقي لذاكرة المشروع فوقه؛ المستودع متزامن مع `origin/main`:
   `https://github.com/aljradiaa-code/ai-nucleus-studio.git`
-- **البناء الرسمي على GitHub:** CI run `51715061816` **نجح** (`success`) للالتزام `17343ca` — كل الاختبارات (140/140) + `app-debug.apk` مبني فعلياً بـ NDK/CMake وJNI.
-  https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51715061816
-- **APK النهائي المنزّل:**
-  - `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.3.0-debug.apk`
-  - `/sdcard/Download/ai-nucleus-studio-v3.3.0-debug.apk` (للتثبيت اليدوي)
-  - SHA-256: `c0a44a5be62099970968b169ebc5cd30a66c07280bd9e25af10660124c3a21d0`
-- **المتبقي:** الاختبار الحي النهائي (`scripts/ci/live_test.sh`) وتثبيت النسخة الجديدة على الجهاز — كلاهما يتوقف على اتصال ADB (أو Shizuku/root) غير المتوفر حالياً.
+- **CI الرسمي على GitHub:** run `51865816574` **نجح** (`success`) للالتزام `fc0fa29` — 152 اختبار وحدة (17 فئة) + حارس مخطط Room + بناء `app-debug.apk` بـ NDK/CMake وJNI.
+  https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574
+- **APK النهائي للإصدار 3.3.1:**
+  - `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.3.1-debug.apk`
+  - `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` (للتثبيت اليدوي فوق 3.3.0)
+  - SHA-256: `a9e88a588a3afb09521bed4e5e17c58cca9d89546e1b567554db53af0736c569` (106 MB، `versionCode 18`)
+- **المتبقي:** تثبيت التحديث 3.3.1 يدوياً على الجهاز والاختبار الحي النهائي (`scripts/ci/live_test.sh`) — يتوقفان على ADB/Shizuku/root (غير متوفرة)، إضافة إلى تحسينات لاحقة اختيارية (PDF عربي معكوس، بث RAG تدريجي، باكتيست تقني بلا LLM).
 
 ## موقع المشروع
 - مجلد العمل (workspace): `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio`
@@ -24,7 +24,7 @@
 2. **أوامر shell:** كل أمر يبدأ بتعليق عربي `# ...`.
 3. **قبل تثبيت/تنزيل أي أداة جديدة:** أخبر المستخدم بالعربية بما هي ووظيفتها وحجمها وانتظر الإذن.
 4. **الفحوص قبل أي إيداع/دفع:**
-   - `cd ai-nucleus-studio && adev ./gradlew :app:testDebugUnitTest --console=plain` (المتوقع 140/140، المدة ~6 دقائق، استخدم timeout ≥ 600000).
+   - `cd ai-nucleus-studio && adev ./gradlew :app:testDebugUnitTest --console=plain` (المتوقع 152/152، المدة ~2.5–6 دقائق، استخدم timeout ≥ 600000).
    - `python3 scripts/ci/verify_room_schema.py` (حارس مخطط Room والترحيلات).
    - `python3 scripts/training/validate_training_assets.py` عند لمس سكربتات/بيانات التدريب.
    - بعد أي تعديل على الكيانات/المخطط: أعد تصدير `3.json` عبر التصريف ثم حدّث `AppMigrations` و`DatabaseMigrationTest` و`verify_room_schema.py` مربوطان تلقائياً بالملفات.
@@ -75,4 +75,4 @@ bash scripts/ci/live_test.sh
 - `scripts/ci/verify_room_schema.py` + `scripts/ci/live_test.sh` — حارس CI والاختبار الحي.
 - `data/integrity/*` + `data/diagnostics/*` — سلامة النماذج والتشخيص.
 - `data/eval/EvalLogic.kt` + `data/training/ScientificSplit.kt` + `data/pipeline/LearningPipelineService.kt` — التقييم العلمي والمسار المغلق.
-- `app/src/test/java/com/ainucleus/studio/` — 16 فئة اختبار (140 اختباراً).
+- `app/src/test/java/com/ainucleus/studio/` — 17 فئة اختبار (152 اختباراً).
