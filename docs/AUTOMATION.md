@@ -34,7 +34,7 @@
 ## قاعدة البيانات والاختبار الحي (المرحلة 6)
 - **الترحيلات**: `data/db/AppMigrations.kt` يعرّف `SQL_x_y` و`MIGRATION_x_y` وخريطة `sqlByEdge` و`ALL`. `AppDatabase` الإصدار 3 يربط `addMigrations(*AppMigrations.ALL)` بلا ترحيل مدمّر. المخططات المُصدَّرة في `app/schemas/.../{2,3}.json` ويجب إيداعها مع أي تغيير مخطط.
 - **حارس CI (`scripts/ci/verify_room_schema.py`)**: يعمل في `ci.yml` و`nightly.yml` و`release.yml` قبل الاختبارات/البناء. يتحقق من إصدار `@Database` ومطابقته لأحدث مخطط، وغياب `fallbackToDestructiveMigration`، واتساق `SQL`/`Migration`/`sqlByEdge` وسلسلة الترحيلات بلا فجوات، ثم يحاكي كل ترحيل عبر sqlite3 ويقارن المخطط الناتج كاملاً مع المخطط الهدف.
-- **Release**: `release.yml` يشغّل حارس المخطط و`:app:testDebugUnitTest` قبل `assembleRelease`/`bundleRelease`، ووسمه الافتراضي `v3.3.0`.
+- **Release**: `release.yml` يشغّل حارس المخطط و`:app:testDebugUnitTest` قبل `assembleRelease`/`bundleRelease`، ووسمه الافتراضي `v3.3.1`.
 - **الاختبار الحي النهائي (`scripts/ci/live_test.sh [apk]`)**: يتطلب جهاز adb متصلًا (`adb get-state = device`) وAPK تصحيح قابل للتصحيح (`run-as`). الخطوات: تثبيت، تشغيل والتحقق من غياب `FATAL EXCEPTION`، سحب قاعدة v3 الجديدة والتحقق من المخطط كاملاً وبصمة `room_master_table`، ثم حقن قاعدة v2 مبنية من `2.json` مع بيانات (نموذج/تقييم/إصدار) وإعادة التشغيل للتحقق من ترحيل Room الحي 2→3 وحفظ البيانات وتحديث البصمة. عند عدم توفر جهاز يخرج السكربت برسالة عربية واضحة دون تعديل أي شيء.
 - **التشغيل المحلي عند غياب NDK**: يُستخدم `app/build/manual-jniLibs/arm64-v8a/libainucleus_jni.so` مؤقتاً في `app/src/main/jniLibs/arm64-v8a/` مع تخطي مهمتي CMake (`-x configureCMakeDebug[arm64-v8a] -x buildCMakeDebug[arm64-v8a]`)، والبناء الرسمي الكامل عبر GitHub Actions.
 
