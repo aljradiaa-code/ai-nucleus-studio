@@ -45,19 +45,27 @@ class EvaluationService(
         val failures: List<EvalFailure> = emptyList(),
         val perTopic: Map<String, String> = emptyMap(),
         val avgLatencyMs: Long = 0,
-        val note: String? = null
+        val note: String? = null,
+        val exactRate: Float = 0f,
+        val avgTokenF1: Float = 0f,
+        val avgKeywordRecall: Float = 0f,
+        val outcomes: List<Boolean> = emptyList(),
+        val sufficientSample: Boolean = true
     )
 
     private val systemPrompt = "أنت نموذج متخصص. أجب بإيجاز ودقة بالعربية، ولا تختلق معلومات لا تعرفها."
 
-    private suspend fun isCorrect(actual: String, q: EvalQuestion): Boolean {
-        if (EvalLogic.isRejectedActual(actual)) return false
+    /** تقييم إجابة بمقاييس حسابية/مرجعية (exact, F1, keyword recall) + تشابه التمثيلات كطبقة ثانية. */
+    private suspend fun scoreAnswer(actual: String, q: EvalQuestion): EvalLogic.AnswerScore {
         val ref = q.expectedAnswer
-        if (ref.isNullOrBlank()) return EvalLogic.keywordMatch(q.expectedKeywords, actual)
-        // إجابة مرجعية: مطلوب تطابق دلالي/معجمي معتبر معها (وليس مجرد كلمة عابرة)
-        if (EvalLogic.referenceMatchesText(ref, actual)) return true
-        return embeddingSimilarity(ref, actual) >= EvalLogic.EMBEDDING_ACCEPT
+        val emb: Float? = if (!ref.isNullOrBlank() && !EvalLogic.isRejectedActual(actual) && !EvalLogic.referenceMatchesText(ref, actual)) {
+            val sim = embeddingSimilarity(ref, actual)
+            if (sim > 0f) sim else null
+        } else null
+        return EvalLogic.scoreAnswer(ref, q.expectedKeywords, actual, emb)
     }
+
+    private suspend fun isCorrect(actual: String, q: EvalQuestion): Boolean = scoreAnswer(actual, q).passed
 
     private suspend fun embeddingSimilarity(a: String, b: String): Float {
         return try {
@@ -83,8 +91,8 @@ class EvaluationService(
     ): EvalResult = withContext(Dispatchers.IO) {
         if (questions.isEmpty()) return@withContext EvalResult(0, 0, 0f, false, note = "لا توجد أسئلة")
         val failures = mutableListOf<EvalFailure>()
+        val scores = mutableListOf<EvalLogic.AnswerScore>()
         val topicStats = LinkedHashMap<String, IntArray>() // [correct, total]
-        var correct = 0
         var totalLatency = 0L
         for ((index, q) in questions.withIndex()) {
             ensureActive()
@@ -103,21 +111,26 @@ class EvaluationService(
             }
             totalLatency += (System.currentTimeMillis() - t0)
             ensureActive()
-            val ok = isCorrect(actual, q)
+            val sc = scoreAnswer(actual, q)
+            scores += sc
             val st = topicStats.getOrPut(q.topic.ifBlank { "عام" }) { IntArray(2) }
             st[1]++
-            if (ok) { correct++; st[0]++ } else {
+            if (sc.passed) { st[0]++ } else {
                 val expected = q.expectedAnswer?.takeIf { it.isNotBlank() } ?: q.expectedKeywords.joinToString("، ")
                 failures += EvalFailure(q.question, expected, actual.take(600), q.topic.ifBlank { "عام" })
             }
             onProgress(index + 1, questions.size)
         }
-        val acc = correct.toFloat() / questions.size
+        val agg = EvalLogic.aggregate(scores)
         val perTopic = topicStats.mapValues { (_, v) -> "${v[0]}/${v[1]} (${if (v[1] > 0) (100 * v[0] / v[1]) else 0}%)" }
         if (saveWeaknesses) recordWeaknesses(modelId, failures)
+        val note = if (!agg.sufficientSample) "عينات غير كافية للبوابة العلمية (${agg.total}/${EvalLogic.MIN_EVAL_SAMPLES})" else null
         EvalResult(
-            total = questions.size, correct = correct, accuracy = acc, passed = acc >= settings.minAccuracyGate,
-            failures = failures, perTopic = perTopic, avgLatencyMs = totalLatency / questions.size
+            total = agg.total, correct = agg.correct, accuracy = agg.accuracy,
+            passed = agg.accuracy >= settings.minAccuracyGate,
+            failures = failures, perTopic = perTopic, avgLatencyMs = if (agg.total > 0) totalLatency / agg.total else 0,
+            note = note, exactRate = agg.exactRate, avgTokenF1 = agg.avgTokenF1, avgKeywordRecall = agg.avgKeywordRecall,
+            outcomes = scores.map { it.passed }, sufficientSample = agg.sufficientSample
         )
     }
 
@@ -135,10 +148,11 @@ class EvaluationService(
             return@withContext EvalResult(0, 0, 0f, false, note = "لا توجد أمثلة تحقق (val). أعد تقسيم المجموعة أو اعتمد أمثلة أولاً.")
         }
         val limit = sampleLimit.coerceAtLeast(1)
-        val picked = EvalLogic.pickIndices(valSet.size, limit).map { valSet[it] }
+        // عينة حتمية ببذرة ثابتة: نفس العينة للأساس والمرشح على المجموعة نفسها
+        val picked = EvalLogic.sampleIndices(valSet.size, limit).map { valSet[it] }
         val failures = mutableListOf<EvalFailure>()
+        val scores = mutableListOf<EvalLogic.AnswerScore>()
         val topicStats = LinkedHashMap<String, IntArray>()
-        var correct = 0
         var totalLatency = 0L
         for ((index, ex) in picked.withIndex()) {
             ensureActive()
@@ -158,18 +172,24 @@ class EvaluationService(
             }
             totalLatency += (System.currentTimeMillis() - t0)
             ensureActive()
-            val ok = isCorrect(actual, q)
+            val sc = scoreAnswer(actual, q)
+            scores += sc
             val st = topicStats.getOrPut(q.topic) { IntArray(2) }
             st[1]++
-            if (ok) { correct++; st[0]++ } else failures += EvalFailure(q.question, ex.response.take(600), actual.take(600), q.topic)
+            if (sc.passed) { st[0]++ } else failures += EvalFailure(q.question, ex.response.take(600), actual.take(600), q.topic)
             onProgress(index + 1, picked.size)
         }
-        val acc = correct.toFloat() / picked.size
+        val agg = EvalLogic.aggregate(scores)
         val perTopic = topicStats.mapValues { (_, v) -> "${v[0]}/${v[1]} (${if (v[1] > 0) (100 * v[0] / v[1]) else 0}%)" }
         if (saveWeaknesses) recordWeaknesses(modelId, failures)
+        val enough = agg.sufficientSample && picked.size >= EvalLogic.MIN_EVAL_SAMPLES
+        val note = if (!enough) "عينات التحقق غير كافية للبوابة العلمية (${picked.size}/${EvalLogic.MIN_EVAL_SAMPLES})" else null
         EvalResult(
-            total = picked.size, correct = correct, accuracy = acc, passed = acc >= settings.minAccuracyGate,
-            failures = failures, perTopic = perTopic, avgLatencyMs = totalLatency / picked.size
+            total = agg.total, correct = agg.correct, accuracy = agg.accuracy,
+            passed = agg.accuracy >= settings.minAccuracyGate && enough,
+            failures = failures, perTopic = perTopic, avgLatencyMs = if (agg.total > 0) totalLatency / agg.total else 0,
+            note = note, exactRate = agg.exactRate, avgTokenF1 = agg.avgTokenF1, avgKeywordRecall = agg.avgKeywordRecall,
+            outcomes = scores.map { it.passed }, sufficientSample = enough
         )
     }
 
@@ -188,7 +208,7 @@ class EvaluationService(
             return@withContext EvalResult(0, 0, 0f, false, note = "لا توجد أمثلة تحقق مرتبطة بمصدر معرفي. ولّد المجموعة بوضع «من المعرفة (RAG)».")
         }
         val limit = sampleLimit.coerceAtLeast(1)
-        val picked = EvalLogic.pickIndices(valSet.size, limit).map { valSet[it] }
+        val picked = EvalLogic.sampleIndices(valSet.size, limit).map { valSet[it] }
         val queries = picked.map { RagService.RetrievalQuery(it.prompt, it.sourceChunkId, it.sourceDocId) }
         val r = rag.evaluateRetrieval(modelId, queries, k, onProgress)
         EvalResult(
@@ -236,7 +256,21 @@ class EvaluationService(
     suspend fun saveResult(modelId: Long, modelVersion: String, result: EvalResult): Long = saveResult(modelId, modelVersion, result, "comprehension")
 
     suspend fun saveResult(modelId: Long, modelVersion: String, result: EvalResult, evalType: String): Long = withContext(Dispatchers.IO) {
-        val notes = result.note ?: topicNotes(result.perTopic)
+        val hasMetrics = evalType in setOf("comprehension", "dataset_val", "baseline_val", "candidate_val")
+        val metricLine = if (hasMetrics && result.total > 0) {
+            buildString {
+                append("دقة=${((result.accuracy * 1000).toInt() / 10.0)}%")
+                append(" exact=${((result.exactRate * 1000).toInt() / 10.0)}%")
+                append(" F1=${"%.3f".format(result.avgTokenF1)}")
+                append(" kw=${((result.avgKeywordRecall * 1000).toInt() / 10.0)}%")
+                if (!result.sufficientSample) append(" [عينات غير كافية]")
+            }
+        } else null
+        val notes = listOfNotNull(
+            result.note?.takeIf { it.isNotBlank() },
+            metricLine,
+            if (evalType !in setOf("comprehension", "dataset_val", "baseline_val", "candidate_val")) topicNotes(result.perTopic) else null
+        ).joinToString(" | ").takeIf { it.isNotBlank() }
         app.database.evalDao().insert(EvaluationEntity(
             modelId = modelId, modelVersion = modelVersion, evalType = evalType,
             totalQuestions = result.total, correctAnswers = result.correct, accuracy = result.accuracy,

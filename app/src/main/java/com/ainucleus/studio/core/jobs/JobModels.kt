@@ -14,7 +14,11 @@ enum class JobKind(val labelAr: String, val group: String? = null) {
     EVAL_RETRIEVAL("تقييم استرجاع RAG", GROUP_EVALUATION_VALUE),
     CHAT_GENERATION("توليد محادثة"),
     DISTILLATION("تقطير معرفة"),
-    KNOWLEDGE_INDEXING("فهرسة معرفة");
+    KNOWLEDGE_INDEXING("فهرسة معرفة"),
+    // المسار يستخدم المحرك المحلي للتقييم/التقطير المحلي، لذا يشارك مجموعة التقييم
+    // حتى لا يتنافس مع تقييم val/الاسترجاع على المحرك نفسه.
+    LEARNING_PIPELINE("مسار التعلّم", GROUP_EVALUATION_VALUE),
+    PIPELINE_CANDIDATE("استيراد وتقييم مرشح", GROUP_EVALUATION_VALUE);
 
     val isEvaluationKind: Boolean get() = group == GROUP_EVALUATION
 

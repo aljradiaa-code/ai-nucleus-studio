@@ -149,16 +149,29 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
             val normResp = ArabicText.normalize(e.response)
             val dup = normPrompt.isBlank() || normPrompt in seenNormalized || (normResp.isNotBlank() && !seenResponses.add(normResp))
             if (!dup) seenNormalized.add(normPrompt)
-            val split = com.ainucleus.studio.data.training.QualityGate.splitFor("${e.category}|${e.prompt}")
             e.copy(
                 datasetId = dsId,
                 isDuplicate = dup,
                 isApproved = !dup && e.response.isNotBlank(),
-                split = split,
                 updatedAt = System.currentTimeMillis()
             )
         }
-        dao.insertExamples(cleaned)
+        // تقسيم علمي حتمي حسب وحدة المصدر (مقطع/مستند) وليس حسب السؤال وحده
+        val approvedIdx = cleaned.indices.filter { cleaned[it].isApproved }
+        val keys = approvedIdx.map { idx ->
+            val ex = cleaned[idx]
+            com.ainucleus.studio.data.training.ScientificSplit.sourceGroupKey(ex.sourceChunkId, ex.sourceDocId, ex.prompt, ex.category)
+        }
+        val splits = com.ainucleus.studio.data.training.ScientificSplit.assign(
+            keys, valRatio = 0.1f,
+            minVal = if (approvedIdx.size >= 5) 1 else 0,
+            minTrain = if (approvedIdx.size >= 5) 1 else approvedIdx.size
+        )
+        val splitByIndex = approvedIdx.mapIndexed { k, idx -> idx to splits.getOrElse(k) { "train" } }.toMap()
+        val finalExamples = cleaned.mapIndexed { idx, e ->
+            e.copy(split = splitByIndex[idx] ?: e.split)
+        }
+        dao.insertExamples(finalExamples)
         refreshCounts(dsId, status = "ready")
         app.database.evolutionDao().insert(
             EvolutionLogEntity(modelId = modelId, eventType = "dataset_created", title = "Dataset: $name", description = "${cleaned.count { !it.isDuplicate }} مثال")

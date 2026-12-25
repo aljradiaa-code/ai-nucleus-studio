@@ -36,7 +36,12 @@ class SettingsRepository(context: Context) {
         set(v) { prefs.edit().putBoolean(KEY_RAG_ON, v).apply() }
     var minAccuracyGate: Float
         get() = prefs.getFloat(KEY_GATE, 0.75f)
-        set(v) { prefs.edit().putFloat(KEY_GATE, v).apply() }
+        set(v) { prefs.edit().putFloat(KEY_GATE, v.coerceIn(0f, 1f)).apply() }
+
+    /** ترقية تلقائية للمرشح في مسار التعلّم (افتراضياً false: موافقة بشرية إلزامية). */
+    var autoPromoteModel: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PROMOTE, false)
+        set(v) { prefs.edit().putBoolean(KEY_AUTO_PROMOTE, v).apply() }
 
     // مفتاح Twelve Data API لجلب أسعار XAU/USD
     var twelveDataApiKey: String
@@ -88,5 +93,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTO_TRADE = "auto_trade_enabled"
         private const val KEY_AUTO_TRADE_GATE = "auto_trade_gate"
         private const val KEY_TRADE_FEEDBACK = "trade_feedback_enabled"
+        private const val KEY_AUTO_PROMOTE = "auto_promote_model"
     }
 }

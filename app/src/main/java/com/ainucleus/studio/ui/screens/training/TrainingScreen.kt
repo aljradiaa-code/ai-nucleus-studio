@@ -49,7 +49,7 @@ fun TrainingScreen(vm: AppViewModel, nav: NavHostController) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var tab by remember { mutableStateOf(0) }
-    val tabs = listOf("التقطير", "المجموعات", "المراجعة", "التصدير والاستيراد")
+    val tabs = listOf("مسار التعلّم", "التقطير", "المجموعات", "المراجعة", "التصدير والاستيراد")
     Column(Modifier.fillMaxSize()) {
         ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
             tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1) }) }
@@ -69,9 +69,10 @@ fun TrainingScreen(vm: AppViewModel, nav: NavHostController) {
             }
             Box(Modifier.fillMaxSize().weight(1f)) {
                 when (tab) {
-                    0 -> DistillTab(vm, model, onGoToDatasets = { tab = 1 })
-                    1 -> DatasetsTab(vm, ctx, datasets, selectedDsId, onSelect = { selectedDsId = it })
-                    2 -> ReviewTab(vm, datasets, selectedDsId, onSelect = { selectedDsId = it })
+                    0 -> PipelineTab(vm, ctx, model, onGoToDatasets = { tab = 2 })
+                    1 -> DistillTab(vm, model, onGoToDatasets = { tab = 2 })
+                    2 -> DatasetsTab(vm, ctx, datasets, selectedDsId, onSelect = { selectedDsId = it })
+                    3 -> ReviewTab(vm, datasets, selectedDsId, onSelect = { selectedDsId = it })
                     else -> ExportTab(vm, ctx, model, datasets, selectedDsId, onSelect = { selectedDsId = it })
                 }
             }
@@ -95,9 +96,7 @@ private fun DistillTab(vm: AppViewModel, model: com.ainucleus.studio.data.db.ent
     val result by vm.distillationResult.collectAsState()
     val running = progress?.running == true
     val profileState by vm.specialization.collectAsState()
-    val profile = profileState ?: SpecializationProfile.default(model).copy(
-        domain = "التداول", subSpecializations = listOf("الذهب XAUUSD", "إدارة المخاطر", "Heikin Ashi", "التحليل الفني")
-    )
+    val profile = profileState ?: vm.tradingProfile(model)
 
     ScreenScroll {
         SectionCard(title = "إعداد التقطير") {
@@ -233,6 +232,9 @@ private fun DatasetsTab(vm: AppViewModel, ctx: android.content.Context, datasets
                     StatRow("الأمثلة", "${ds.exampleCount}")
                     StatRow("المعتمدة", "${ds.approvedCount}")
                     StatRow("train / val", "${ds.trainCount} / ${ds.valCount}")
+                    if (ds.valCount < com.ainucleus.studio.data.training.ScientificSplit.MIN_EVAL_SAMPLES) {
+                        Text("⚠ val أقل من ${com.ainucleus.studio.data.training.ScientificSplit.MIN_EVAL_SAMPLES} — القرار العلمي سيكون «بيانات غير كافية». ولّد أمثلة أكثر ثم أعد التقسيم.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         FilterChip(selected = isSel, onClick = { onSelect(ds.id) }, label = { Text(if (isSel) "محددة ✓" else "تحديد") }, modifier = Modifier.padding(end = 6.dp))
@@ -250,10 +252,17 @@ private fun DatasetsTab(vm: AppViewModel, ctx: android.content.Context, datasets
                         }, modifier = Modifier.padding(end = 6.dp)) { Text("ChatML") }
                         OutlinedButton(onClick = {
                             scope.launch {
-                                try { vm.trainingRepo.regenerateSplit(ds.id); status = "أُعيد تقسيم train/val للمجموعة #${ds.id}" }
-                                catch (e: Exception) { status = "فشل: ${e.message}" }
+                                try {
+                                    vm.trainingRepo.regenerateSplit(ds.id)
+                                    val audit = vm.trainingRepo.auditDataset(ds.id)
+                                    status = if (audit.ok) {
+                                        "أُعيد تقسيم المجموعة #${ds.id} علمياً حسب المصدر: train ${audit.trainCount} / val ${audit.valCount} — اجتازت التدقيق (بلا تسرّب)"
+                                    } else {
+                                        "أُعيد تقسيم المجموعة #${ds.id}: train ${audit.trainCount} / val ${audit.valCount} — ${audit.issues.joinToString("؛ ")}"
+                                    }
+                                } catch (e: Exception) { status = "فشل: ${e.message}" }
                             }
-                        }, modifier = Modifier.padding(end = 6.dp)) { Text("إعادة تقسيم") }
+                        }, modifier = Modifier.padding(end = 6.dp)) { Text("إعادة تقسيم علمي") }
                         OutlinedButton(onClick = { confirmDelete = ds }) { Icon(Icons.Filled.Delete, contentDescription = null); Text("حذف") }
                     }
                 }
@@ -376,15 +385,10 @@ private fun ExportTab(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val name = queryFileName(ctx, uri)
-            busy = true
-            status = "جارٍ استيراد $name…"
-            scope.launch {
-                val res = vm.trainingRepo.importTrainedModel(model, uri, name, method, selectedDsId)
-                busy = false
-                status = res.fold(
-                    onSuccess = { v -> "تم استيراد ${v.versionLabel} (${v.trainingMethod}) ✓ — SHA-256: ${v.sha256?.take(12)}…\nاذهب إلى «ساحة النموذج» واضغط تحميل/تشغيل النموذج لتحميل الإصدار الجديد." },
-                    onFailure = { "فشل الاستيراد: ${it.message}" }
-                )
+            status = "جارٍ استيراد المرشح $name… إن كان مسار التعلّم بانتظاره سيُقيَّم تلقائياً ويُقارن بالأساس."
+            val started = vm.importCandidateAndEvaluate(model, uri, name, method)
+            if (started is com.ainucleus.studio.core.jobs.JobStartResult.AlreadyActive) {
+                status = "هناك مهمة نشطة بالفعل: ${started.existing.kind.labelAr}"
             }
         }
     }
@@ -439,25 +443,38 @@ private fun ExportTab(
         }
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "استيراد نموذج مدرّب (GGUF)") {
-            Text("يتحقق من توقيع GGUF و SHA-256، ينسخ الملف إلى مساحة التطبيق، ويسجّله كإصدار جديد (vN+1) مع الاحتفاظ بالسابق في السجل.", style = MaterialTheme.typography.bodySmall)
+            Text("يتحقق من توقيع GGUF و SHA-256، ينسخ الملف إلى مساحة التطبيق، ويسجّله كمرشح (vN+1) دون استبدال النموذج النشط. إن كان مسار التعلّم بانتظار مرشح يُقيَّم تلقائياً ويُقارن بالأساس؛ وإلا يمكنك ترقيته يدوياً بعد المعاينة.", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
-            Button(onClick = { importLauncher.launch(arrayOf("*/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.UploadFile, contentDescription = null); Text("اختيار ملف GGUF واستيراده")
+            Button(onClick = { importLauncher.launch(arrayOf("*/*")) }, enabled = !busy && vm.activeJob(com.ainucleus.studio.core.jobs.JobKind.PIPELINE_CANDIDATE) == null && vm.activeJob(com.ainucleus.studio.core.jobs.JobKind.LEARNING_PIPELINE) == null, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.UploadFile, contentDescription = null); Text("اختيار ملف GGUF واستيراده كمرشح")
             }
             Spacer(Modifier.height(8.dp))
-            val cur = versions.firstOrNull()
+            val cur = versions.firstOrNull { it.status == "current" }
             StatRow("الإصدار الحالي", cur?.versionLabel ?: model.version)
             StatRow("عدد الإصدارات", "${versions.size}")
             if (versions.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                for (v in versions.take(5)) {
-                    Text("• ${v.versionLabel} — ${v.trainingMethod ?: "base"} — ${if (v.status == "current") "الحالي" else "مؤرشف"}${v.datasetId?.let { " — مجموعة #$it" } ?: ""}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                for (v in versions.take(8)) {
+                    val label = when (v.status) {
+                        "current" -> "الحالي"
+                        "candidate" -> "مرشح"
+                        "rejected" -> "مرفوض"
+                        "superseded" -> "مؤرشف"
+                        else -> v.status
+                    }
+                    Text("• ${v.versionLabel} — ${v.trainingMethod ?: "base"} — $label${v.datasetId?.let { " — مجموعة #$it" } ?: ""}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    if (v.status == "candidate") {
+                        Row(Modifier.padding(bottom = 4.dp)) {
+                            Button(onClick = { vm.promoteVersion(model, v.id) }, modifier = Modifier.padding(end = 6.dp)) { Text("اعتماد الترقية") }
+                            OutlinedButton(onClick = { vm.rejectVersion(model, v.id) }) { Text("رفض") }
+                        }
+                    }
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "ملاحظات") {
-            Text("• النموذج الأساسي الأصلي يبقى في مكتبة النماذج؛ الاستيراد يحدّث ملف النموذج النشط فقط.\n• بعد الاستيراد أعد فتح التطبيق أو اضغط «إلغاء تحميل» ثم «تشغيل» من ساحة النموذج.\n• قارن الإصدار الجديد بالإصدار السابق عبر التقييم على مجموعة التحقق قبل اعتماده.\n• كل ذلك لأغراض بحثية/ورقية فقط — لا تنفيذ صفقات حقيقية.", style = MaterialTheme.typography.bodySmall)
+            Text("• الاستيراد يسجّل GGUF كمرشح فقط (vN+1) ولا يستبدل النموذج النشط حتى تعتمد ترقيته.\n• إن كان مسار التعلّم بانتظار مرشح يُقيَّم تلقائياً على نفس val وبنفس البذرة ويُقارن بالأساس قبل طلب موافقتك.\n• الاستيراد اليدوي خارج المسار لا يُقيَّم تلقائياً — اعتمد الترقية بعد المعاينة من قائمة الإصدارات أعلاه.\n• بعد الترقية يُعاد تحميل النموذج تلقائياً إن كان المحرك يعمل، وإلا اضغط «تشغيل» من ساحة النموذج.\n• كل ذلك لأغراض بحثية/ورقية فقط — لا تنفيذ صفقات حقيقية.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

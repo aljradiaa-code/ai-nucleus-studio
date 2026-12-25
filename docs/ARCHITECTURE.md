@@ -2,10 +2,11 @@
 
 ## الطبقات
 - **UI (Compose + Material 3)**: شاشات `ui/screens/*` مع `AppViewModel` كحالة مركزية.
-- **المجال/المنطق النقي**: `data/training/Distillation.kt` (تطبيع عربي، بوابة جودة، تقسيم حتمي، قوالب برومبت)، `data/trading/*` (مؤشرات، باكتست، إدارة مخاطر).
-- **البيانات**: Room (`AppDatabase` إصدار 2) لتخزين المعرفة، النماذج، الأمثلة، المجموعات، نتائج التقييم، والسجلات.
-- **الخدمات**: `TeacherService` (تقطير عبر API مع ميزانية وحد إعادة المحاولة)، `DistillationService` (توليد أمثلة Knowledge/Weakness/Topic)، `RagService` (بحث هجين 0.65 كثيف + 0.35 لغوي مع MMR)، `EvaluationService` (تقييم مجموعة التحقق والاسترجاع).
-- **التصدير والاستيراد**: `TrainingRepository` يصدّر ZIP يحتوي `dataset/{train,val}.jsonl` + `card.json` + سكربتات QLoRA/LoRA + `README_AR.md`، ويستورد GGUF مع التحقق من الترويسة وSHA-256.
+- **المجال/المنطق النقي**: `data/training/Distillation.kt` (تطبيع عربي، بوابة جودة، قوالب برومبت)، `data/training/ScientificSplit.kt` (تقسيم علمي حتمي حسب وحدة المصدر + تدقيق التسرّب)، `data/eval/EvalLogic.kt` (مقاييس مرجعية حسابية exact/F1/تغطية + عينات ببذرة ثابتة + مقارنة bootstrap مقترنة)، `data/trading/*` (مؤشرات، باكتست، إدارة مخاطر).
+- **البيانات**: Room (`AppDatabase` إصدار 2) لتخزين المعرفة، النماذج، الأمثلة، المجموعات، نتائج التقييم، الإصدارات (current/candidate/rejected/superseded)، والسجلات.
+- **الخدمات**: `TeacherService` (تقطير عبر API مع ميزانية وحد إعادة المحاولة)، `DistillationService` (توليد أمثلة Knowledge/Weakness/Topic)، `RagService` (بحث هجين 0.65 كثيف + 0.35 لغوي مع MMR)، `EvaluationService` (تقييم مجموعة التحقق والاسترجاع بمقاييس حسابية/مرجعية)، `LearningPipelineService` (المسار المغلق بضغطة واحدة).
+- **مسار التعلّم المغلق (`data/pipeline/`)**: حالة `PipelineState` تُحفظ في `pipeline_state.json` وتنجو من إغلاق التطبيق أثناء التدريب في Colab. المراحل: فهرسة RAG ← تقطير (أو علاج نقاط الضعف) ← تقسيم علمي حسب المصدر ← تدقيق بلا تسرّب (val≥10، train≥10) ← تقييم الأساس على val ببذرة ثابتة ← تصدير حزمة LoRA/QLoRA ← **انتظار مرشح GGUF** ← استيراد المرشح كإصدار `candidate` ← تحميله وتقييمه على نفس val/نفس البذرة ← مقارنة bootstrap مقترنة (بوابة دقة + تسامح تراجع + حد ثقة أدنى) ← ترقية تتطلب موافقة المستخدم افتراضياً (أو تلقائية عبر `SettingsRepository.autoPromoteModel`) ← عند الفشل: رفض المرشح، استعادة الأساس، تقطير علاجي لنقاط الضعف، وحزمة جديدة (حتى `maxRemedialRounds`). عينة غير كافية (`NEEDS_MORE_DATA`) لا ترفض المرشح ولا ترقّيه. الترميز/الفك عبر `PipelineCodec` (JSON نقي قابل للاختبار).
+- **التصدير والاستيراد**: `TrainingRepository` يصدّر ZIP يحتوي `dataset/{train,val}.jsonl` (بعد ترشيح أي تسرّب أسئلة/مقاطع بين train وval) + `card.json` (سياسة التقسيم وعدد المحذوف للتسرّب) + سكربتات QLoRA/LoRA + `README_AR.md`، ويستورد GGUF **كمرشح** مع التحقق من الترويسة وSHA-256؛ الترقية عبر `promoteVersion` بعد الموافقة أو `rejectVersion` للإبقاء على الأساس، مع تسجيل الحدثين في `EvolutionLogEntity`.
 
 ## المحلي Native
 - `app/src/main/cpp/native_llama.cpp` جسر JNI صغير يُبنى عبر CMake/NDK ويرتبط بـ `libllama.so` و`libggml.so` الموجودتين في `jniLibs` لثلاث معماريات.
@@ -14,4 +15,6 @@
 ## مبادئ ثابتة
 - لا شبكة في منطق الاختبارات؛ منطق التقطير والتقسيم نقي وقابل للاختبار.
 - كل عمليات النموذج تمر ببوابة جودة ومراجعة بشرية قبل التصدير/الترقية.
+- التقسيم train/val يحافظ على وحدة المصدر (مقطع/مستند) كاملة في تقسيم واحد، وval لا يُدرَّب عليه مطلقاً (سكربت التدريب يدرّب على `train.jsonl` ويقيّم على `val.jsonl` فقط).
+- مسار التعلّم يرقّي النموذج افتراضياً بموافقة بشرية صريحة؛ الترقية التلقائية خيار صريح في الإعدادات.
 - النماذج الكبيرة تُنشر كـ Release Assets وتُسجل في `models/manifest.json` ببصمة SHA-256.

@@ -80,6 +80,11 @@ interface VersionDao {
     fun observe(modelId: Long): Flow<List<ModelVersionEntity>>
     @Query("SELECT * FROM model_versions WHERE modelId = :modelId ORDER BY versionCode DESC LIMIT 1")
     suspend fun latest(modelId: Long): ModelVersionEntity?
+    @Query("SELECT * FROM model_versions WHERE id = :id") suspend fun getById(id: Long): ModelVersionEntity?
+    @Query("SELECT * FROM model_versions WHERE modelId = :modelId AND status = 'current' ORDER BY versionCode DESC LIMIT 1")
+    suspend fun getCurrent(modelId: Long): ModelVersionEntity?
+    @Query("UPDATE model_versions SET status = :status WHERE id = :id")
+    suspend fun setStatus(id: Long, status: String)
     @Query("UPDATE model_versions SET status = 'superseded' WHERE modelId = :modelId AND id != :keepId")
     suspend fun supersedeOthers(modelId: Long, keepId: Long)
 }

@@ -279,19 +279,16 @@ class DistillationService(
                     exampleCount = 0, status = "draft", notes = "mode=$modeNote; teacher=$teacherName; threshold=${request.threshold}"
                 )
             )
-            val withDs = examples.map { it.copy(datasetId = dsId) }
+            // تقسيم علمي حتمي حسب وحدة المصدر (مقطع/مستند) لمنع تسرّب train/val
+            val groupKeys = examples.map { ScientificSplit.sourceGroupKey(it.sourceChunkId, it.sourceDocId, it.prompt, it.category) }
+            val splits = ScientificSplit.assign(
+                keys = groupKeys,
+                valRatio = 0.1f,
+                minVal = if (examples.size >= 5) 1 else 0,
+                minTrain = if (examples.size >= 5) 1 else examples.size
+            )
+            val withDs = examples.mapIndexed { i, ex -> ex.copy(datasetId = dsId, split = splits.getOrElse(i) { ex.split }) }
             dao.insertExamples(withDs)
-            // ضمان وجود مثال تحقق واحد على الأقل عندما يكفي الحجم
-            if (withDs.size >= 5) {
-                if (dao.countVal(dsId) == 0) {
-                    dao.getApprovedBySplit(dsId, "train").lastOrNull()?.let { dao.setSplit(it.id, "val") }
-                }
-                if (dao.countTrain(dsId) == 0) {
-                    dao.getApprovedBySplit(dsId, "val").firstOrNull()?.let { dao.setSplit(it.id, "train") }
-                }
-            } else {
-                withDs.forEach { dao.setSplit(it.id, "train") }
-            }
             refreshCounts(dsId, "ready")
 
             for (wid in resolvedWeaknessIds) {

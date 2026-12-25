@@ -7,6 +7,7 @@ import com.ainucleus.studio.data.eval.EvaluationService
 import com.ainucleus.studio.data.evolution.EvolutionRepository
 import com.ainucleus.studio.data.knowledge.KnowledgeRepository
 import com.ainucleus.studio.data.model.ModelRepository
+import com.ainucleus.studio.data.pipeline.LearningPipelineService
 import com.ainucleus.studio.data.rag.RagService
 import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.data.teacher.TeacherService
@@ -36,5 +37,6 @@ class AppContainer(private val app: AIApplication) {
     val ragService: RagService = RagService(app, inference, settings)
     val evalService: EvaluationService = EvaluationService(app, inference, settings)
     val distillationService: DistillationService = DistillationService(app, teacher, ragService, inference, settings)
+    val pipelineService: LearningPipelineService = LearningPipelineService(app, trainingRepo, distillationService, ragService, evalService, inference, settings, teacher)
     val tradingRepo: TradingRepository = TradingRepository(app, inference)
 }

@@ -12,6 +12,8 @@ import com.ainucleus.studio.core.jobs.JobStartResult
 import com.ainucleus.studio.core.jobs.JobState
 import com.ainucleus.studio.data.db.entity.ModelEntity
 import com.ainucleus.studio.data.eval.EvaluationService
+import com.ainucleus.studio.data.pipeline.PipelineConfig
+import com.ainucleus.studio.data.pipeline.PipelineState
 import com.ainucleus.studio.data.rag.RagService
 import com.ainucleus.studio.data.settings.SpecializationProfile
 import com.ainucleus.studio.data.training.DistillationService
@@ -41,6 +43,8 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     val evalService = container.evalService
     val teacherService = container.teacher
     val distillationService = container.distillationService
+    val pipelineService = container.pipelineService
+    val pipelineState: StateFlow<PipelineState?> = pipelineService.state
     val tradingRepo = container.tradingRepo
 
     private val inference = container.inference
@@ -147,8 +151,119 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         return if (r.total == 0) (r.note ?: "لا توجد أمثلة تحقق")
         else "النتيجة: ${r.correct}/${r.total} = ${(r.accuracy * 100).toInt()}% — " +
             "${if (r.passed) "نجح وفق بوابة الجودة (${(settings.minAccuracyGate * 100).toInt()}%)" else "لم يجتز بوابة الجودة (${(settings.minAccuracyGate * 100).toInt()}%)"}" +
+            "\nمقاييس مرجعية: exact ${((r.exactRate * 1000).toInt() / 10.0)}% • token-F1 ${"%.3f".format(r.avgTokenF1)} • keyword-recall ${((r.avgKeywordRecall * 1000).toInt() / 10.0)}%" +
+            (if (!r.sufficientSample) "\n⚠ عينة غير كافية للبوابة العلمية (الحد الأدنى ${com.ainucleus.studio.data.eval.EvalLogic.MIN_EVAL_SAMPLES} أسئلة)" else "") +
             (r.note?.let { "\n$it" } ?: "") +
-            (if (r.failures.isNotEmpty()) "\nسُجّلت ${r.failures.size} نقطة ضعف — استخدم «تقطير علاجي» في مختبر التدريب." else "")
+            (if (r.failures.isNotEmpty()) "\nسُجّلت ${r.failures.size} نقطة ضعف — استخدم «تقطير علاجي» أو «مسار التعلّم»." else "")
+    }
+
+    /** ملف التخصص الحالي للتداول (يُستخدم في التقطير ومسار التعلّم). */
+    fun tradingProfile(model: ModelEntity): SpecializationProfile = _specialization.value ?: SpecializationProfile.default(model).copy(
+        domain = "التداول",
+        subSpecializations = listOf("الذهب XAUUSD", "إدارة المخاطر", "Heikin Ashi", "التحليل الفني")
+    )
+
+    // ===== مسار التعلّم المغلق (LearningPipeline) =====
+
+    fun startLearningPipeline(profile: SpecializationProfile, config: PipelineConfig): JobStartResult {
+        val active = jobManager.activeJob(JobKind.LEARNING_PIPELINE) ?: jobManager.activeJob(JobKind.PIPELINE_CANDIDATE)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        if (!inference.isLoaded) return jobManager.start(JobKind.LEARNING_PIPELINE, "تحضير مسار التعلّم…") {
+            throw IllegalStateException("حمّل النموذج الأساس أولاً من ساحة النموذج.")
+        }
+        return jobManager.start(JobKind.LEARNING_PIPELINE, "تحضير مسار التعلّم…") {
+            val model = modelRepo.getActive() ?: throw IllegalStateException("فعّل نموذجاً أولاً من ساحة النموذج.")
+            val r = pipelineService.prepare(model, profile, config.copy(autoPromote = settings.autoPromoteModel)) { stage, frac ->
+                update(progress = frac?.coerceIn(0f, 1f), message = stage)
+            }
+            r.fold(
+                onSuccess = { st ->
+                    "اكتمل التحضير: مجموعة #${st.datasetId} — الأساس ${(st.baseline?.accuracy ?: 0f).times(100).toInt()}% — الحزمة جاهزة وبانتظار استيراد المرشح"
+                },
+                onFailure = { throw it }
+            )
+        }
+    }
+
+    /** استيراد GGUF كمرشح، وإن كان هناك مسار تعلّم بانتظاره يُقيَّم تلقائياً ويُقارن بالأساس. */
+    fun importCandidateAndEvaluate(model: ModelEntity, uri: Uri, fileName: String, method: String = "qlora"): JobStartResult {
+        val active = jobManager.activeJob(JobKind.PIPELINE_CANDIDATE) ?: jobManager.activeJob(JobKind.LEARNING_PIPELINE)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        return jobManager.start(JobKind.PIPELINE_CANDIDATE, "جارٍ استيراد المرشح…") {
+            update(progress = null, message = "جارٍ نسخ والتحقق من GGUF…")
+            val dsId = pipelineState.value?.datasetId
+            val version = trainingRepo.importTrainedModel(model, uri, fileName, method, datasetId = dsId)
+                .getOrElse { throw it }
+            val st = pipelineService.state.value
+            if (st != null && st.isWaitingForCandidate && st.modelId == model.id) {
+                update(progress = 0f, message = "بدأ تقييم المرشح ${version.versionLabel}…")
+                val r = pipelineService.evaluateCandidate(model, version, tradingProfile(model)) { stage, frac ->
+                    update(progress = frac?.coerceIn(0f, 1f), message = stage)
+                }
+                r.fold(onSuccess = { s -> s.message ?: "انتهى تقييم المرشح" }, onFailure = { throw it })
+            } else {
+                "تم استيراد المرشح ${version.versionLabel} — قيّم المرشح أو رقّه من تبويب «التصدير والاستيراد»."
+            }
+        }
+    }
+
+    fun approvePipelinePromotion() {
+        val active = jobManager.activeJob(JobKind.LEARNING_PIPELINE) ?: jobManager.activeJob(JobKind.PIPELINE_CANDIDATE)
+        if (active != null) return
+        jobManager.start(JobKind.LEARNING_PIPELINE, "اعتماد الترقية…") {
+            val model = modelRepo.getActive() ?: throw IllegalStateException("لا يوجد نموذج نشط.")
+            val r = pipelineService.approvePromotion(model)
+            r.fold(onSuccess = { it.message ?: "تمت الترقية" }, onFailure = { throw it })
+        }
+    }
+
+    fun rejectPipelinePromotion() = viewModelScope.launch {
+        val model = modelRepo.getActive() ?: return@launch
+        pipelineService.rejectPromotion(model)
+    }
+
+    fun clearPipelineState() {
+        if (jobManager.activeJob(JobKind.LEARNING_PIPELINE) != null || jobManager.activeJob(JobKind.PIPELINE_CANDIDATE) != null) return
+        pipelineService.dismiss()
+    }
+
+    fun cancelWaitingPipeline() {
+        if (jobManager.activeJob(JobKind.LEARNING_PIPELINE) != null || jobManager.activeJob(JobKind.PIPELINE_CANDIDATE) != null) return
+        pipelineService.cancelWaiting()
+    }
+
+    /** ترقية مرشح مستورد يدوياً (من تبويب التصدير والاستيراد) وإعادة تحميله إن كان المحرك يعمل. */
+    fun promoteVersion(model: ModelEntity, versionId: Long) = viewModelScope.launch {
+        try {
+            val v = trainingRepo.promoteVersion(model.id, versionId)
+            val active = modelRepo.getActive()
+            val wasLoadedHere = inference.isLoaded && active?.id == model.id
+            if (wasLoadedHere) {
+                try {
+                    val path = v.filePath
+                    if (!path.isNullOrBlank() && java.io.File(path).exists()) {
+                        inference.unload()
+                        val ok = inference.load(path, settings.contextLength, settings.threadCount)
+                        _engineStatus.value = if (ok) "تمت ترقية النموذج إلى ${v.versionLabel} وأُعيد تحميله (${inference.backendName})"
+                        else "تمت الترقية إلى ${v.versionLabel} لكن فشل إعادة التحميل — جرّب من ساحة النموذج"
+                    } else {
+                        _engineStatus.value = "تمت الترقية إلى ${v.versionLabel} لكن ملف المرشح غير موجود"
+                    }
+                } catch (e: Exception) {
+                    _engineStatus.value = "تمت الترقية إلى ${v.versionLabel} — فشل إعادة التحميل: ${e.message}"
+                }
+            } else {
+                _engineStatus.value = "تمت الترقية إلى ${v.versionLabel} — شغّل النموذج من ساحة النموذج"
+            }
+        } catch (e: Exception) {
+            _engineStatus.value = "فشل الترقية: ${e.message}"
+        }
+    }
+
+    fun rejectVersion(model: ModelEntity, versionId: Long) = viewModelScope.launch {
+        try {
+            trainingRepo.rejectVersion(model.id, versionId, "رفض يدوي من شاشة التدريب")
+        } catch (_: Exception) {}
     }
 
     /** تقييم نموذج على مجموعة تحقق (val) أو تقييم استرجاع RAG عبر مهمة مركزية. */

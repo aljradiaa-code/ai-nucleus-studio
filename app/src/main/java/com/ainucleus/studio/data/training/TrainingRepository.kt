@@ -111,13 +111,21 @@ class TrainingRepository(private val app: AIApplication) {
         var ds = dao.getDataset(dsId) ?: error("Dataset غير موجود")
         var approved = dao.getApprovedExamples(dsId)
         require(approved.isNotEmpty()) { "لا توجد أمثلة معتمدة. ولّد أمثلة أو اعتمدها أولاً." }
-        if (approved.count { it.split == "val" } == 0 && approved.size >= 5) {
-            regenerateSplit(dsId)
-            approved = dao.getApprovedExamples(dsId)
-            ds = dao.getDataset(dsId) ?: ds
-        }
-        val train = approved.filter { it.split == "train" }
+        // تقسيم علمي حتمي حسب المصدر قبل كل تصدير: حد أدنى 10/10 عند كفاية الأمثلة (≥ 20)
+        val minVal = if (approved.size >= ScientificSplit.MIN_EVAL_SAMPLES + ScientificSplit.MIN_TRAIN_SAMPLES) ScientificSplit.MIN_EVAL_SAMPLES else 1
+        val minTrain = if (approved.size >= ScientificSplit.MIN_EVAL_SAMPLES + ScientificSplit.MIN_TRAIN_SAMPLES) ScientificSplit.MIN_TRAIN_SAMPLES else 1
+        regenerateSplit(dsId, valRatio = 0.1f, minVal = minVal, minTrain = minTrain)
+        approved = dao.getApprovedExamples(dsId)
+        ds = dao.getDataset(dsId) ?: ds
         val valSet = approved.filter { it.split == "val" }
+        val trainAll = approved.filter { it.split == "train" }
+        val valPromptNorms = valSet.map { ArabicText.normalize(it.prompt) }.filter { it.isNotBlank() }.toSet()
+        val valChunks = valSet.mapNotNull { it.sourceChunkId }.toSet()
+        val train = trainAll.filter { ex ->
+            ArabicText.normalize(ex.prompt) !in valPromptNorms &&
+                (ex.sourceChunkId == null || ex.sourceChunkId !in valChunks)
+        }
+        val removedLeakage = trainAll.size - train.size
         require(train.isNotEmpty()) { "لا توجد أمثلة train معتمدة" }
 
         val m = normalizeMethod(method)
@@ -137,7 +145,7 @@ class TrainingRepository(private val app: AIApplication) {
 
         val card = JSONObject().apply {
             put("app", "AI Nucleus Studio")
-            put("appVersion", "3.0.0")
+            put("appVersion", com.ainucleus.studio.BuildConfig.VERSION_NAME)
             put("dataset", JSONObject().apply {
                 put("id", ds.id); put("name", ds.name); put("specialization", ds.specialization)
                 put("createdAt", ds.createdAt); put("sourceModel", ds.modelId)
@@ -147,6 +155,12 @@ class TrainingRepository(private val app: AIApplication) {
             put("trainCount", train.size)
             put("valCount", valSet.size)
             put("approvedCount", approved.size)
+            put("splitPolicy", "source_grouped_deterministic")
+            put("crossSplitLeakageRemoved", removedLeakage)
+            put("minEvalSamples", ScientificSplit.MIN_EVAL_SAMPLES)
+            put("minTrainSamples", ScientificSplit.MIN_TRAIN_SAMPLES)
+            put("valSufficient", valSet.size >= ScientificSplit.MIN_EVAL_SAMPLES)
+            put("trainSufficient", train.size >= ScientificSplit.MIN_TRAIN_SAMPLES)
             put("avgQuality", avgQuality)
             put("groundedCount", approved.count { it.grounded })
             put("categories", JSONArray(approved.map { it.category }.distinct()))
@@ -253,31 +267,47 @@ class TrainingRepository(private val app: AIApplication) {
         dao.deleteDataset(dsId)
     }
 
-    /** إعادة توليد تقسيم train/val بشكل حتمي (10% تحقق) مع ضمان وجود مثال تحقق عند الإمكان */
-    suspend fun regenerateSplit(dsId: Long, valRatio: Float = 0.1f) = withContext(Dispatchers.IO) {
+    private fun TrainingExampleEntity.toInfo(): ScientificSplit.ExampleInfo = ScientificSplit.ExampleInfo(
+        prompt = prompt, response = response, split = split,
+        sourceChunkId = sourceChunkId, sourceDocId = sourceDocId,
+        isApproved = isApproved, isDuplicate = isDuplicate
+    )
+
+    /**
+     * إعادة توليد تقسيم train/val علمياً وبشكل حتمي:
+     * تجميع حسب وحدة المصدر (مقطع/مستند) وضمان حد أدنى لـ val/train دون كسر التجميع.
+     */
+    suspend fun regenerateSplit(
+        dsId: Long,
+        valRatio: Float = 0.1f,
+        minVal: Int = ScientificSplit.MIN_EVAL_SAMPLES,
+        minTrain: Int = ScientificSplit.MIN_TRAIN_SAMPLES
+    ) = withContext(Dispatchers.IO) {
         val all = dao.getExamples(dsId, limit = 5000).filter { !it.isDuplicate }
         if (all.isEmpty()) return@withContext
         val approved = all.filter { it.isApproved }
-        val approvedIds = approved.map { it.id }.toMutableSet()
-        val assigned = all.associate { ex ->
-            if (ex.isApproved) ex.id to QualityGate.splitFor("${ex.category}|${ex.prompt}", valRatio)
-            else ex.id to ex.split
-        }.toMutableMap()
-        if (approved.size >= 5) {
-            if (approvedIds.none { assigned[it] == "val" }) {
-                approvedIds.lastOrNull()?.let { assigned[it] = "val" }
-            }
-            if (approvedIds.none { assigned[it] == "train" }) {
-                approvedIds.firstOrNull()?.let { assigned[it] = "train" }
-            }
-        } else {
-            for (id in approvedIds) assigned[id] = "train"
-        }
+        if (approved.isEmpty()) { refreshCounts(dsId); return@withContext }
+        val keys = approved.map { ScientificSplit.sourceGroupKey(it.sourceChunkId, it.sourceDocId, it.prompt, it.category) }
+        val splits = ScientificSplit.assign(keys, valRatio, minVal, minTrain)
+        val assignedMap = approved.mapIndexed { i, ex ->
+            ex.id to splits.getOrElse(i) { ex.split }
+        }.toMap()
         for (ex in all) {
-            val newSplit = assigned[ex.id] ?: ex.split
+            if (!ex.isApproved) continue
+            val newSplit = assignedMap[ex.id] ?: ex.split
             if (newSplit != ex.split) dao.setSplit(ex.id, newSplit)
         }
         refreshCounts(dsId)
+    }
+
+    /** تدقيق التقسيم العلمي للمجموعة (كفاية العينات ومنع التسرّب). */
+    suspend fun auditDataset(
+        dsId: Long,
+        minVal: Int = ScientificSplit.MIN_EVAL_SAMPLES,
+        minTrain: Int = ScientificSplit.MIN_TRAIN_SAMPLES
+    ): ScientificSplit.AuditResult = withContext(Dispatchers.IO) {
+        val approved = dao.getApprovedExamples(dsId)
+        ScientificSplit.audit(approved.map { it.toInfo() }, minVal, minTrain)
     }
 
     // ==================== الاستيراد ====================
@@ -321,36 +351,96 @@ class TrainingRepository(private val app: AIApplication) {
         }
     }
 
+    /** يسجّل الإصدار الأساس (النشط حالياً) في السجل إن لم يكن مسجلاً بعد ليكون مرجعاً للمقارنة والرجوع. */
+    private suspend fun ensureBaselineVersion(model: ModelEntity) {
+        if (versionDao.latest(model.id) != null) return
+        if (model.filePath.isBlank()) return
+        val f = File(model.filePath)
+        if (!f.exists() || !f.isFile) return
+        versionDao.insert(
+            ModelVersionEntity(
+                modelId = model.id, versionLabel = model.version, versionCode = 0,
+                trainingMethod = "base", datasetId = null, filePath = model.filePath,
+                sha256 = model.sha256Actual ?: runCatching { sha256File(f) }.getOrNull(),
+                status = "current", notes = "الإصدار الأساس قبل أول استيراد"
+            )
+        )
+    }
+
+    /**
+     * استيراد GGUF **كمرشح** (status = candidate): لا يستبدل النموذج النشط ولا ملفه.
+     * الترقية تتم فقط عبر [promoteVersion] بعد التقييم المقارن مع الأساس وموافقة المستخدم.
+     */
     private suspend fun finalizeImport(
         model: ModelEntity, file: File, method: String, datasetId: Long?, originalName: String
     ): Result<ModelVersionEntity> {
         verifyGguf(file)
         val sha = sha256File(file)
+        ensureBaselineVersion(model)
         val latest = versionDao.latest(model.id)
         val newCode = (latest?.versionCode ?: 0) + 1
         val v = ModelVersionEntity(
             modelId = model.id, versionLabel = "v$newCode", versionCode = newCode,
             parentVersion = latest?.versionCode, trainingMethod = method, datasetId = datasetId,
-            filePath = file.absolutePath, sha256 = sha, status = "current",
-            notes = "مستورد من مختبر التدريب: $originalName"
+            filePath = file.absolutePath, sha256 = sha, status = "candidate",
+            notes = "مرشح مستورد من مختبر التدريب: $originalName"
         )
         val id = versionDao.insert(v)
-        versionDao.supersedeOthers(model.id, id)
+        app.database.evolutionDao().insert(
+            EvolutionLogEntity(
+                modelId = model.id, eventType = "model_candidate_imported",
+                title = "استيراد مرشح ${v.versionLabel}",
+                description = "$originalName — الطريقة: $method — الحجم: ${file.length() / (1024 * 1024)}MB — SHA-256: ${sha.take(12)}… — بانتظار التقييم والمقارنة",
+                severity = "info"
+            )
+        )
+        return Result.success(v.copy(id = id))
+    }
+
+    /** ترقية مرشح إلى الإصدار النشط (بعد التقييم وموافقة المستخدم). */
+    suspend fun promoteVersion(modelId: Long, versionId: Long): ModelVersionEntity = withContext(Dispatchers.IO) {
+        val model = app.database.modelDao().getById(modelId) ?: error("النموذج غير موجود")
+        val version = versionDao.getById(versionId) ?: error("الإصدار غير موجود")
+        require(version.modelId == modelId) { "الإصدار لا يتبع هذا النموذج" }
+        require(version.status == "candidate") { "الإصدار ليس مرشحاً (الحالة: ${version.status})" }
+        val path = version.filePath ?: error("ملف الإصدار غير مسجل")
+        val file = File(path)
+        require(file.exists() && file.length() > 1024) { "ملف المرشح مفقود أو غير صالح: $path" }
+        versionDao.supersedeOthers(modelId, versionId)
+        versionDao.setStatus(versionId, "current")
         app.database.modelDao().update(
             model.copy(
-                filePath = file.absolutePath, sha256Actual = sha, expectedSizeBytes = file.length(),
-                downloadedBytes = file.length(), version = "v$newCode", status = "verified",
+                filePath = file.absolutePath, sha256Actual = version.sha256, expectedSizeBytes = file.length(),
+                downloadedBytes = file.length(), version = version.versionLabel, status = "verified",
                 updatedAt = System.currentTimeMillis()
             )
         )
         app.database.evolutionDao().insert(
             EvolutionLogEntity(
-                modelId = model.id, eventType = "model_imported",
-                title = "استيراد نموذج مدرّب v$newCode",
-                description = "$originalName — الطريقة: $method — الحجم: ${file.length() / (1024 * 1024)}MB — SHA-256: ${sha.take(12)}…"
+                modelId = modelId, eventType = "model_promoted",
+                title = "ترقية النموذج إلى ${version.versionLabel}",
+                description = "اعتماد المرشح ${version.versionLabel} (${version.trainingMethod ?: "lora"}) بعد المقارنة مع الإصدار السابق",
+                severity = "success"
             )
         )
-        return Result.success(v.copy(id = id))
+        version.copy(status = "current")
+    }
+
+    /** رفض مرشح: يبقى الإصدار النشط (الأساس) كما هو ويُحفظ المرشح في السجل بحالة rejected. */
+    suspend fun rejectVersion(modelId: Long, versionId: Long, reason: String = ""): ModelVersionEntity = withContext(Dispatchers.IO) {
+        val version = versionDao.getById(versionId) ?: error("الإصدار غير موجود")
+        require(version.modelId == modelId) { "الإصدار لا يتبع هذا النموذج" }
+        require(version.status == "candidate") { "الإصدار ليس مرشحاً (الحالة: ${version.status})" }
+        versionDao.setStatus(versionId, "rejected")
+        app.database.evolutionDao().insert(
+            EvolutionLogEntity(
+                modelId = modelId, eventType = "model_candidate_rejected",
+                title = "رفض المرشح ${version.versionLabel}",
+                description = reason.ifBlank { "لم يجتز المقارنة مع الإصدار الأساس" },
+                severity = "warning"
+            )
+        )
+        version.copy(status = "rejected")
     }
 
     private fun verifyGguf(file: File) {
