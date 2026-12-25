@@ -9,20 +9,19 @@ import kotlin.math.max
 import kotlin.math.min
 
 class HierarchicalContextBuilder {
+    /** سياق مضغوط (سطر لكل فريم) لتقليل زمن المعالجة على الهاتف. */
     fun buildFullContext(candles: Map<Timeframe, List<Candle>>, symbol: String): String {
         val sb = StringBuilder()
-        sb.append("رمز التداول: $symbol\n")
+        sb.append("رمز: $symbol\n")
         for (tf in listOf(Timeframe.M5, Timeframe.M15, Timeframe.H1, Timeframe.H4)) {
             val cs = candles[tf] ?: continue
             if (cs.isEmpty()) continue
             val last = cs.last()
-            sb.append("\n[${tf.label}] آخر ${cs.size} شمعة\n")
-            sb.append("الإغلاق الحالي: ${last.close}\n")
-            sb.append("أعلى سعر: ${cs.maxOf { it.high }}\n")
-            sb.append("أدنى سعر: ${cs.minOf { it.low }}\n")
             val sr = ChartVisualizer().supportResistance(cs)
-            sr.first.take(3).forEach { sb.append("دعم: $it\n") }
-            sr.second.take(3).forEach { sb.append("مقاومة: $it\n") }
+            sb.append("[${tf.label}] إغلاق=${last.close} أعلى=${cs.maxOf { it.high }} أدنى=${cs.minOf { it.low }}")
+            if (sr.first.isNotEmpty()) sb.append(" دعم=${sr.first.take(2).joinToString(",")}")
+            if (sr.second.isNotEmpty()) sb.append(" مقاومة=${sr.second.take(2).joinToString(",")}")
+            sb.append('\n')
         }
         return sb.toString()
     }
@@ -49,10 +48,10 @@ class ReActEngine(private val gateway: InferenceGateway) {
             // عبر قالب المحادثة — نماذج Instruct لا تتبع التعليمات بدون قالب
             sb.append(gateway.chat(
                 listOf(
-                    "system" to "أنت محلل تداول آلي. تلتزم بصيغة الإخراج المطلوبة حرفياً. تقرر بدقة بناءً على البيانات فقط.",
+                    "system" to "محلل تداول. أجب بصيغة الإخراج فقط دون شرح.",
                     "user" to prompt
                 ),
-                maxTokens = 200, temperature = 0.2f, priority = priority
+                maxTokens = MAX_OUTPUT_TOKENS, temperature = 0.2f, priority = priority
             ))
         } catch (ce: CancellationException) {
             throw ce
@@ -81,19 +80,14 @@ class ReActEngine(private val gateway: InferenceGateway) {
     }
 
     private fun buildPrompt(context: String, toolsDesc: String, lessons: List<String>): String {
-        val lessonsText = if (lessons.isEmpty()) "لا توجد دروس سابقة." else lessons.joinToString("\n") { "- $it" }
-        return """أنت محلل تداول ذكي. حلّل الفرصة التالية:
-
-السياق الهرمي:
+        val lessonsText = if (lessons.isEmpty()) "-" else lessons.take(3).joinToString("\n") { "- ${it.take(120)}" }
+        return """حلل الفرصة التالية وأجب بالصيغة فقط:
 $context
-
-الدروس السابقة:
+دروس:
 $lessonsText
-
-الأدوات المتاحة:
+أدوات:
 $toolsDesc
 
-أعطِ قراراً واحداً بالصيغة:
 DECISION: LONG|SHORT|FLAT
 CONFIDENCE: 0.0-1.0
 ENTRY: <price>
@@ -118,5 +112,10 @@ TOOLS_USED: <comma-separated>"""
         val regex = Regex("TOOLS_USED:\\s*([\\w,\\s-]+)", RegexOption.IGNORE_CASE)
         val raw = regex.find(answer)?.groupValues?.get(1) ?: return emptyList()
         return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    companion object {
+        /** حد رموز إخراج ReAct — 200 كانت تبطئ الباكتيست بلا فائدة (الإخراج المطلوب < 60 رمزاً). */
+        const val MAX_OUTPUT_TOKENS = 110
     }
 }

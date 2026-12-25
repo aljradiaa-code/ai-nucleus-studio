@@ -23,6 +23,15 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
     data class RetrievalResult(val chunks: List<ChunkEntity>, val queryEmbedding: FloatArray? = null, val scores: List<Float> = emptyList())
     data class AnswerWithSources(val answer: String, val sources: List<Source>, val usedRag: Boolean)
     data class Source(val documentName: String, val pageNumber: Int, val heading: String?, val snippet: String)
+    /** مصدر مُهيّأ لبناء سياق RAG المقتصد (لاختبار الدالة النقية). */
+    data class ContextSource(
+        val label: String,
+        val content: String,
+        val fileName: String = "مستند",
+        val pageNumber: Int = 0,
+        val heading: String? = null,
+        val rawContent: String = ""
+    )
     data class IndexProgress(val done: Int, val total: Int, val failed: Int)
     data class RetrievalEvalResult(val total: Int, val hits: Int, val recallAtK: Float, val mrr: Float)
     data class RetrievalQuery(val query: String, val expectedChunkId: Long? = null, val expectedDocId: Long? = null)
@@ -109,16 +118,27 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
 
     suspend fun answerWithSources(modelId: Long, query: String): AnswerWithSources = withContext(Dispatchers.IO) {
         ensureActive()
-        if (!settings.ragEnabled) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = 384, temperature = settings.temperature, priority = InferencePriority.CHAT), emptyList(), false)
+        if (!settings.ragEnabled) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = ANSWER_MAX_TOKENS, temperature = settings.temperature, priority = InferencePriority.CHAT), emptyList(), false)
         val retrieval = retrieve(modelId, query, priority = InferencePriority.CHAT)
-        if (retrieval.chunks.isEmpty()) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = 384, temperature = settings.temperature, priority = InferencePriority.CHAT) + "\n\n[لا توجد مصادر]", emptyList(), false)
-        val context = retrieval.chunks.mapIndexed { i, c -> "[S${i + 1} — ${c.heading ?: "قسم"} — صفحة ${c.pageNumber}]\n${c.content}" }.joinToString("\n\n")
+        if (retrieval.chunks.isEmpty()) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = ANSWER_MAX_TOKENS, temperature = settings.temperature, priority = InferencePriority.CHAT) + "\n\n[لا توجد مصادر]", emptyList(), false)
+        val sources = retrieval.chunks.mapIndexed { i, c ->
+            val doc = app.database.knowledgeDao().getDocument(c.documentId)
+            ContextSource(
+                label = "S${i + 1} — ${c.heading ?: "قسم"} — صفحة ${c.pageNumber}",
+                content = c.content,
+                fileName = doc?.fileName ?: "مستند",
+                pageNumber = c.pageNumber,
+                heading = c.heading,
+                rawContent = c.content
+            )
+        }
+        val context = buildGroundedContext(sources)
         val userPrompt = buildGroundedPrompt(query, context)
         val ans = gateway.chat(
             listOf("system" to "أنت مساعد متخصص يجيب بالاعتماد على المصادر المرفقة فقط. اذكر أرقام المصادر [S1] [S2] عند الاستشهاد. إن لم تجد الإجابة في المصادر فقل صراحة: لا أعلم." , "user" to userPrompt),
-            maxTokens = 384, temperature = settings.temperature, priority = InferencePriority.CHAT
+            maxTokens = ANSWER_MAX_TOKENS, temperature = settings.temperature, priority = InferencePriority.CHAT
         )
-        AnswerWithSources(ans, retrieval.chunks.map { c -> val doc = app.database.knowledgeDao().getDocument(c.documentId); Source(doc?.fileName ?: "مستند", c.pageNumber, c.heading, c.content.take(120)) }, true)
+        AnswerWithSources(ans, sources.map { s -> Source(s.fileName, s.pageNumber, s.heading, s.rawContent.take(120)) }, true)
     }
 
     /**
@@ -197,6 +217,43 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
 
     companion object {
         private const val TAG = "RagService"
+        /** حد أحرف كل مصدر في سياق RAG — يقلص زمن معالجة البرومبت (prefill) على الهاتف. */
+        const val PER_SOURCE_CHARS = 600
+        /** الحد الإجمالي لأحرف كل المصادر في البرومبت (~3 مصادر كاملة). */
+        const val MAX_CONTEXT_CHARS = 1800
+        /** حد رموز إجابة RAG — يقلص زمن التوليد دون قطع الإجابة المفيدة. */
+        const val ANSWER_MAX_TOKENS = 256
+
+        /**
+         * يبني سياق RAG مقتصداً: كل مصدر يُقصّ إلى [perSourceChars] ويُوقف الإلحاق
+         * عند [maxTotalChars]. دالة نقية قابلة للاختبار دون Android.
+         */
+        fun buildGroundedContext(
+            sources: List<ContextSource>,
+            perSourceChars: Int = PER_SOURCE_CHARS,
+            maxTotalChars: Int = MAX_CONTEXT_CHARS
+        ): String {
+            if (sources.isEmpty() || perSourceChars <= 0 || maxTotalChars <= 0) return ""
+            val sb = StringBuilder()
+            for (s in sources) {
+                val header = "[${s.label}]"
+                val snippet = s.content.trim().take(perSourceChars)
+                val block = "$header\n$snippet"
+                val sepLen = if (sb.isEmpty()) 0 else 2
+                if (sb.length + sepLen + block.length > maxTotalChars) {
+                    val remaining = maxTotalChars - sb.length - sepLen
+                    if (remaining >= header.length + 8) {
+                        if (sepLen > 0) sb.append("\n\n")
+                        sb.append(block.take(remaining))
+                    }
+                    break
+                }
+                if (sepLen > 0) sb.append("\n\n")
+                sb.append(block)
+            }
+            return sb.toString()
+        }
+
         fun buildPrompt(query: String, context: String): String = buildString { append("أنت نموذج ذكاء اصطناعي متخصص. استخدم المعرفة المرفقة فقط للإجابة، وإن لم تجد الإجابة فقل إنك لا تعرف. اذكر المصدر ورقم الصفحة.\n\n=== المعرفة المسترجعة ===\n").append(context).append("\n\n=== السؤال ===\n").append(query).append("\n\n=== الإجابة ===\n") }
 
         /** برومبت RAG مع مصادر مرقّمة — يسمح للنموذج بالاستشهاد [S1] */

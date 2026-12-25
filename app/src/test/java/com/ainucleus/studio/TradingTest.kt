@@ -65,6 +65,26 @@ class TradingTest {
         assertEquals("45200", call.args["high"])
     }
 
+    @Test fun hierarchicalContextIsCompactPerTimeframe() {
+        val candles = listOf(
+            Candle(1, 100f, 106f, 96f, 102f), Candle(2, 102f, 108f, 98f, 104f),
+            Candle(3, 104f, 110f, 100f, 106f), Candle(4, 106f, 112f, 102f, 108f),
+            Candle(5, 108f, 114f, 104f, 110f), Candle(6, 110f, 120f, 102f, 112f),
+            Candle(7, 104f, 106f, 80f, 88f), Candle(8, 88f, 98f, 86f, 96f)
+        )
+        val ctx = com.ainucleus.studio.data.trading.HierarchicalContextBuilder()
+            .buildFullContext(mapOf(com.ainucleus.studio.data.trading.Timeframe.M5 to candles), "XAU/USD")
+        assertTrue(ctx.contains("رمز: XAU/USD"))
+        assertTrue(ctx.contains("[5د] إغلاق=96.0 أعلى=120.0 أدنى=80.0"))
+        // سطر واحد للفريم بدل عدة أسطر
+        assertEquals(2, ctx.trim().lines().size)
+        assertTrue(ctx.length < 180)
+    }
+
+    @Test fun reactOutputTokenLimitIsCompact() {
+        assertTrue(com.ainucleus.studio.data.trading.ReActEngine.MAX_OUTPUT_TOKENS <= 128)
+    }
+
     @Test fun chartVisualizerSupportResistance() {
         // قمة واضحة عند 120 وقاع واضح عند 80 مع نافذة 5 شموع
         val candles = listOf(
