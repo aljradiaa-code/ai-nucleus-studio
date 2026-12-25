@@ -39,4 +39,6 @@
 - `docs/TRADING_RULES.md` — قواعد التحليل والمحاكاة الورقية.
 - `docs/AUTOMATION.md` — خط الأتمتة على GitHub.
 - `docs/DESIGN_SYSTEM.md` — نظام التصميم والواجهة.
+- `docs/PROJECT_MEMORY.md` — ذاكرة المشروع وتقرير الحالة والبناء (للمحادثات الجديدة).
+- `AGENTS.md` — ملخص الحالة وقواعد العمل للمساعدين.
 - `RELEASE_NOTES.md` — سجل الإصدارات.
