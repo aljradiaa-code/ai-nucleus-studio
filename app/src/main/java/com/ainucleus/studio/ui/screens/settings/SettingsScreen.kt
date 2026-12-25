@@ -13,8 +13,10 @@ import androidx.compose.ui.platform.LocalContext
 import com.ainucleus.studio.BuildConfig
 import com.ainucleus.studio.ui.AppViewModel
 import com.ainucleus.studio.ui.components.ScreenScroll
+import com.ainucleus.studio.ui.components.SecretTextField
 import com.ainucleus.studio.ui.components.SectionCard
 import com.ainucleus.studio.ui.components.StatRow
+import com.ainucleus.studio.ui.nav.Screen
 
 @Composable
 fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
@@ -73,14 +75,14 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
         }
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "Twelve Data API (للذهب والفوركس)") {
-            OutlinedTextField(twelveDataKey, { twelveDataKey = it; vm.settings.twelveDataApiKey = it }, label = { Text("مفتاح API") }, modifier = Modifier.fillMaxWidth(), singleLine = false)
+            SecretTextField(twelveDataKey, { twelveDataKey = it; vm.settings.twelveDataApiKey = it }, label = "مفتاح API", modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(4.dp))
             Text("المخطط المجاني: 8 طلبات/دقيقة. نطلب كل 2.5 دقيقة (150 ثانية) لكل فريم.", style = MaterialTheme.typography.bodySmall)
             Text("الفريمات: 5د، 15د، 1س، 4س", style = MaterialTheme.typography.bodySmall)
             Text("احصل على مفتاح مجاني من: twelvedata.com", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.height(8.dp))
-        CrashLogSection()
+        CrashLogSection(onOpenDiagnostics = { nav.navigate(Screen.Diagnostics.route) })
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "معلومات التطبيق") {
             StatRow("الاسم", "AI Nucleus Studio"); StatRow("الإصدار", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"); StatRow("minSdk", "Android 10 (29)"); StatRow("targetSdk", "Android 14 (34)")
@@ -95,7 +97,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
  * هذا هو أداة التشخيص الدائمة — أي انهيار مستقبلي يترك سجلاً قابلاً للمشاركة.
  */
 @Composable
-private fun CrashLogSection() {
+private fun CrashLogSection(onOpenDiagnostics: () -> Unit = {}) {
     val context = LocalContext.current
     var crashSummary by remember { mutableStateOf("لا أعطال مسجلة") }
     var hasCrash by remember { mutableStateOf(false) }
@@ -139,6 +141,7 @@ private fun CrashLogSection() {
                     crashSummary = "لا أعطال مسجلة"; hasCrash = false
                 } catch (_: Throwable) {}
             }) { Text("حذف السجل") }
+            OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.padding(start = 8.dp)) { Text("فتح شاشة التشخيص") }
         }
     }
 }

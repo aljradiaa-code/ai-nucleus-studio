@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 
 /** حاوية موحّدة لكل الشاشات: حشو 12dp + تمرير عمودي. */
@@ -38,4 +40,29 @@ fun StatusBadge(text: String, color: androidx.compose.ui.graphics.Color) {
     Surface(color = color.copy(alpha = 0.15f), shape = MaterialTheme.shapes.small) {
         Text(text, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = color, style = MaterialTheme.typography.labelSmall)
     }
+}
+
+/** حقل أسرار (مفاتيح API): يُخفي القيمة افتراضياً مع زر إظهار/إخفاء مؤقت. */
+@Composable
+fun SecretTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true
+) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        modifier = modifier,
+        singleLine = singleLine,
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = { visible = !visible }) {
+                Text(if (visible) "إخفاء" else "إظهار", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    )
 }

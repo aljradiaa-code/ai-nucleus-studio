@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.ainucleus.studio.ui.AppViewModel
 import com.ainucleus.studio.ui.components.ScreenScroll
+import com.ainucleus.studio.ui.components.SecretTextField
 import com.ainucleus.studio.ui.components.SectionCard
 import kotlinx.coroutines.launch
 
@@ -20,6 +21,7 @@ fun TeacherScreen(vm: AppViewModel, nav: NavHostController) {
     var apiKey by remember { mutableStateOf(vm.settings.teacherApiKey) }
     var apiModel by remember { mutableStateOf(vm.settings.teacherModel) }
     var status by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
     var topic by remember { mutableStateOf("") }; var count by remember { mutableStateOf("10") }; var category by remember { mutableStateOf("qa") }
     var dsName by remember { mutableStateOf("dataset_${System.currentTimeMillis() / 1000}") }
     var kTopic by remember { mutableStateOf("") }; var kCount by remember { mutableStateOf("3") }
@@ -28,9 +30,18 @@ fun TeacherScreen(vm: AppViewModel, nav: NavHostController) {
     ScreenScroll {
         SectionCard(title = "إعدادات المعلم الخارجي") {
             OutlinedTextField(apiUrl, { apiUrl = it; vm.settings.teacherApiUrl = it }, label = { Text("رابط API") }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(4.dp)); OutlinedTextField(apiKey, { apiKey = it; vm.settings.teacherApiKey = it }, label = { Text("مفتاح API") }, modifier = Modifier.fillMaxWidth(), singleLine = false)
+            Spacer(Modifier.height(4.dp)); SecretTextField(apiKey, { apiKey = it; vm.settings.teacherApiKey = it }, label = "مفتاح API", modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(4.dp)); OutlinedTextField(apiModel, { apiModel = it; vm.settings.teacherModel = it }, label = { Text("اسم النموذج") }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp)); Button(onClick = { scope.launch { status = "جارٍ الاختبار…"; val r = vm.teacherService.testConnection(); status = r.fold(onSuccess = { "متصل ✓: ${it.take(80)}" }, onFailure = { "فشل: ${it.message}" }) } }) { Text("اختبار الاتصال") }
+            Spacer(Modifier.height(8.dp)); Button(onClick = {
+                if (testing) return@Button
+                testing = true; status = "جارٍ الاختبار…"
+                scope.launch {
+                    try {
+                        val r = vm.teacherService.testConnection()
+                        status = r.fold(onSuccess = { "متصل ✓: ${it.take(80)}" }, onFailure = { "فشل: ${it.message}" })
+                    } finally { testing = false }
+                }
+            }, enabled = !testing) { Text(if (testing) "جارٍ اختبار الاتصال…" else "اختبار الاتصال") }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("طلبات المعلم: ${vm.teacherService.usedRequests()} / ${vm.teacherService.maxRequestsPerSession} (متبقٍ ${vm.teacherService.remainingRequests()})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = { vm.teacherService.resetRequestCount(); status = "صُفّر عدّاد الطلبات" }) { Text("تصفير") }

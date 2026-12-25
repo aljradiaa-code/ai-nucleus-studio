@@ -1,6 +1,10 @@
 package com.ainucleus.studio.ui.nav
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.DrawerValue
@@ -61,20 +65,22 @@ fun AppNavigation() {
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet {
-                Text("AI Nucleus Studio", modifier = Modifier.padding(16.dp))
-                Screen.mainScreens.forEach { screen ->
-                    NavigationDrawerItem(
-                        label = { Text(screen.titleAr) },
-                        selected = screen.route == currentRoute,
-                        icon = { Icon(screen.icon, contentDescription = screen.titleAr) },
-                        onClick = {
-                            nav.navigate(screen.route) {
-                                launchSingleTop = true
-                                popUpTo(Screen.Arena.route)
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text("AI Nucleus Studio", modifier = Modifier.padding(16.dp))
+                    Screen.mainScreens.forEach { screen ->
+                        NavigationDrawerItem(
+                            label = { Text(screen.titleAr) },
+                            selected = screen.route == currentRoute,
+                            icon = { Icon(screen.icon, contentDescription = screen.titleAr) },
+                            onClick = {
+                                nav.navigate(screen.route) {
+                                    launchSingleTop = true
+                                    popUpTo(Screen.Arena.route)
+                                }
+                                scope.launch { drawerState.close() }
                             }
-                            scope.launch { drawerState.close() }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
