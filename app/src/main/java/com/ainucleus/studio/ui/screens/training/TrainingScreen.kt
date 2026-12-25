@@ -167,6 +167,31 @@ private fun DistillTab(vm: AppViewModel, model: com.ainucleus.studio.data.db.ent
             }
         }
         Spacer(Modifier.height(8.dp))
+        val r = result
+        if (r != null) {
+            SectionCard(title = "نتيجة التقطير") {
+                val failed = r.startsWith("فشل")
+                val cancelled = r.startsWith("أُلغيت")
+                Text(
+                    r,
+                    color = when {
+                        failed -> MaterialTheme.colorScheme.error
+                        cancelled -> MaterialTheme.colorScheme.outline
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                if (!failed && !cancelled && !running) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.clearDistillationStatus(); onGoToDatasets() }, modifier = Modifier.weight(1f)) { Text("عرض المجموعات") }
+                        OutlinedButton(onClick = { vm.clearDistillationStatus() }) { Text("إخفاء") }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         val p = progress
         if (p != null) {
             SectionCard(title = "تقدّم العملية") {
@@ -183,16 +208,6 @@ private fun DistillTab(vm: AppViewModel, model: com.ainucleus.studio.data.db.ent
                 StatRow("مقبول", "${p.accepted}")
                 StatRow("مرفوض (بوابة الجودة)", "${p.rejected}")
                 p.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            }
-        }
-        val r = result
-        if (r != null) {
-            SectionCard(title = "النتيجة") {
-                Text(r, color = if (r.startsWith("فشل")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
-                if (!r.startsWith("فشل") && !r.startsWith("أُلغيت") && p?.running != true) {
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { vm.clearDistillationStatus(); onGoToDatasets() }, modifier = Modifier.fillMaxWidth()) { Text("الانتقال إلى المجموعات") }
-                }
             }
         }
         Spacer(Modifier.height(8.dp))

@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import com.ainucleus.studio.core.jobs.JobState
+import com.ainucleus.studio.core.jobs.JobStatus
 import com.ainucleus.studio.data.db.entity.ModelEntity
 import com.ainucleus.studio.data.download.DownloadState
 import com.ainucleus.studio.data.integrity.HealthStatus
@@ -38,6 +40,10 @@ fun ModelStoreScreen(vm: AppViewModel, nav: NavHostController) {
     val jobs by vm.jobs.collectAsState()
     var pendingDelete by remember { mutableStateOf<ModelEntity?>(null) }
     val verifyJob = jobs.values.firstOrNull { it.kind == com.ainucleus.studio.core.jobs.JobKind.MODEL_VERIFICATION && it.isActive }
+    val lastVerifyJob = remember(jobs) {
+        jobs.values.filter { it.kind == com.ainucleus.studio.core.jobs.JobKind.MODEL_VERIFICATION && !it.isActive }
+            .maxWithOrNull(compareBy<JobState>({ it.finishedAt ?: it.createdAt }, { it.id }))
+    }
 
     LaunchedEffect(models.map { it.id to Triple(it.status, it.filePath, it.sha256Actual) }) {
         vm.refreshModelHealth()
@@ -96,6 +102,23 @@ fun ModelStoreScreen(vm: AppViewModel, nav: NavHostController) {
                 else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
                 Text(verifyJob.message, style = MaterialTheme.typography.labelSmall)
+            } else {
+                lastVerifyJob?.let { job ->
+                    val msg = job.resultSummary ?: job.error ?: job.message
+                    if (msg.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        val color = when (job.status) {
+                            JobStatus.FAILED -> MaterialTheme.colorScheme.error
+                            JobStatus.CANCELLED -> MaterialTheme.colorScheme.outline
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Text(
+                            (if (job.status == JobStatus.FAILED) "فشل آخر فحص: " else "نتيجة آخر فحص: ") + msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = color
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(4.dp))
             if (models.isEmpty()) Text("لا توجد نماذج.")

@@ -94,6 +94,8 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
     val hasBacktestFrame = frame.eventCount > 0 || frame.finished || frame.result != null
     val previewTf = Timeframe.values().firstOrNull { (candlesByTf[it]?.size ?: 0) > 0 }
     val previewCandles = previewTf?.let { candlesByTf[it] } ?: emptyList()
+    val allUploaded = Timeframe.values().all { (candlesByTf[it]?.size ?: 0) > 0 }
+    val missingTimeframes = Timeframe.values().filter { (candlesByTf[it]?.size ?: 0) == 0 }
     val previewKey = remember(previewTf, previewCandles) {
         "preview:${previewTf?.name}:${previewCandles.size}:${previewCandles.firstOrNull()?.time}:${previewCandles.lastOrNull()?.time}"
     }
@@ -169,8 +171,13 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                     statusColor = MaterialTheme.colorScheme.primary
                 }
                 previewCandles.isNotEmpty() -> {
-                    statusText = "معاينة بيانات ${previewTf?.label} (${previewCandles.size} شمعة) — ارفع بقية الفريمات ثم ابدأ الباكتيست"
-                    statusColor = MaterialTheme.colorScheme.outline
+                    if (allUploaded) {
+                        statusText = "✓ جاهز لبدء الباكتيست — الفريمات الأربعة مرفوعة (معاينة ${previewTf?.label}: ${previewCandles.size} شمعة) — اضغط «ابدأ الباكتيست»"
+                        statusColor = MaterialTheme.colorScheme.primary
+                    } else {
+                        statusText = "معاينة بيانات ${previewTf?.label} (${previewCandles.size} شمعة) — ارفع بقية الفريمات (${missingTimeframes.joinToString("، ") { it.label }}) ثم ابدأ الباكتيست"
+                        statusColor = MaterialTheme.colorScheme.outline
+                    }
                 }
                 else -> {
                     statusText = "ارفع ملفات CSV أو ابدأ الباكتيست لعرض الحركة الحية."
@@ -246,7 +253,6 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
 
         Spacer(Modifier.height(4.dp))
         SectionCard(title = "تشغيل الباكتيست") {
-            val allUploaded = Timeframe.values().all { (candlesByTf[it]?.size ?: 0) > 0 }
             if (running) {
                 LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
@@ -269,7 +275,7 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                 ) { Text("ابدأ الباكتيست") }
                 if (!allUploaded && active != null) {
                     Spacer(Modifier.height(4.dp))
-                    Text("ارفع ملف CSV صالحًا لكل الفريمات الأربعة (${Timeframe.values().joinToString("، ") { it.label }}) لبدء الباكتيست.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    Text("ارفع ملف CSV صالحًا للفريمات الناقصة (${missingTimeframes.joinToString("، ") { it.label }}) لبدء الباكتيست.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                 }
                 latestBacktestJob?.let { job ->
                     val msg = job.resultSummary ?: job.error ?: job.message

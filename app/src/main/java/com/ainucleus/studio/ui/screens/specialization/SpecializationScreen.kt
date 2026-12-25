@@ -27,6 +27,7 @@ fun SpecializationScreen(vm: AppViewModel, nav: NavHostController) {
     var avoidGuess by remember { mutableStateOf(profile?.answerRules?.avoidGuessing ?: true) }
     var verify by remember { mutableStateOf(profile?.answerRules?.verifyAnswers ?: true) }
     var specialized by remember { mutableStateOf(profile?.answerRules?.specializedResponses ?: true) }
+    var savedMsg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(active) { if (active != null && profile == null) vm.loadSpecialization(active!!) }
     ScreenScroll {
         SectionCard(title = "ملف تعريف التخصص") {
@@ -41,6 +42,23 @@ fun SpecializationScreen(vm: AppViewModel, nav: NavHostController) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("ردود متخصصة"); Switch(specialized, { specialized = it }) }
         }
         Spacer(Modifier.height(8.dp))
-        Button(onClick = { if (active != null) { val p = SpecializationProfile(modelId = active!!.id, modelName = name, domain = domain, subSpecializations = subs.split("،").map { it.trim() }.filter { it.isNotBlank() }, language = language, answerRules = AnswerRules(useSources, avoidGuess, verify, specialized)); vm.setSpecialization(p); scope.launch { vm.evolutionRepo.log(active!!.id, "specialization", "حفظ ملف التخصص", "المجال: $domain") } } }, modifier = Modifier.fillMaxWidth(), enabled = active != null) { Text("حفظ") }
+        Button(onClick = {
+            val m = active
+            if (m != null) {
+                val p = SpecializationProfile(
+                    modelId = m.id, modelName = name, domain = domain,
+                    subSpecializations = subs.split("،", ",").map { it.trim() }.filter { it.isNotBlank() },
+                    language = language,
+                    answerRules = AnswerRules(useSources, avoidGuess, verify, specialized)
+                )
+                vm.setSpecialization(p)
+                savedMsg = "تم حفظ ملف التخصص ✓ — المجال: ${domain.ifBlank { "غير محدد" }}"
+                scope.launch { vm.evolutionRepo.log(m.id, "specialization", "حفظ ملف التخصص", "المجال: $domain") }
+            }
+        }, modifier = Modifier.fillMaxWidth(), enabled = active != null) { Text("حفظ") }
+        savedMsg?.let { msg ->
+            Spacer(Modifier.height(6.dp))
+            Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
     }
 }
