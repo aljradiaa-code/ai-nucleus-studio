@@ -3,8 +3,10 @@ package com.ainucleus.studio.core.di
 import com.ainucleus.studio.AIApplication
 import com.ainucleus.studio.core.inference.InferenceGateway
 import com.ainucleus.studio.core.jobs.JobManager
+import com.ainucleus.studio.data.diagnostics.DiagnosticsService
 import com.ainucleus.studio.data.eval.EvaluationService
 import com.ainucleus.studio.data.evolution.EvolutionRepository
+import com.ainucleus.studio.data.integrity.ModelIntegrityService
 import com.ainucleus.studio.data.knowledge.KnowledgeRepository
 import com.ainucleus.studio.data.model.ModelRepository
 import com.ainucleus.studio.data.pipeline.LearningPipelineService
@@ -30,6 +32,7 @@ class AppContainer(private val app: AIApplication) {
     val jobManager: JobManager = JobManager()
 
     val modelRepo: ModelRepository = ModelRepository(app)
+    val integrityService: ModelIntegrityService = ModelIntegrityService(app)
     val knowledgeRepo: KnowledgeRepository = KnowledgeRepository(app)
     val trainingRepo: TrainingRepository = TrainingRepository(app)
     val evolutionRepo: EvolutionRepository = EvolutionRepository(app)
@@ -37,6 +40,7 @@ class AppContainer(private val app: AIApplication) {
     val ragService: RagService = RagService(app, inference, settings)
     val evalService: EvaluationService = EvaluationService(app, inference, settings)
     val distillationService: DistillationService = DistillationService(app, teacher, ragService, inference, settings)
-    val pipelineService: LearningPipelineService = LearningPipelineService(app, trainingRepo, distillationService, ragService, evalService, inference, settings, teacher)
+    val pipelineService: LearningPipelineService = LearningPipelineService(app, trainingRepo, distillationService, ragService, evalService, inference, settings, teacher, integrityService)
+    val diagnosticsService: DiagnosticsService = DiagnosticsService(app, modelRepo, integrityService, inference, jobManager, settings, pipelineService)
     val tradingRepo: TradingRepository = TradingRepository(app, inference)
 }

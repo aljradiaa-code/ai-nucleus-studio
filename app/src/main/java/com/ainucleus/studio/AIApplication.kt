@@ -40,7 +40,7 @@ class AIApplication : Application(), Configuration.Provider {
                     append("\n===== JAVA CRASH =====\n")
                     append("thread=").append(thread.name).append("\n")
                     append("time=").append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())).append("\n")
-                    append("build=v3.0.0\n")
+                    append("build=v${BuildConfig.VERSION_NAME}\n")
                     append(java.io.StringWriter().also { throwable.printStackTrace(java.io.PrintWriter(it)) }.toString())
                     append("===== END =====\n")
                 })

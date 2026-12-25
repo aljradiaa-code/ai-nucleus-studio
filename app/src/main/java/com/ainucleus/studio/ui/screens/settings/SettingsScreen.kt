@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import android.content.Intent
 import androidx.navigation.NavHostController
 import androidx.compose.ui.platform.LocalContext
+import com.ainucleus.studio.BuildConfig
 import com.ainucleus.studio.ui.AppViewModel
 import com.ainucleus.studio.ui.components.ScreenScroll
 import com.ainucleus.studio.ui.components.SectionCard
@@ -27,6 +28,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
     var dataProvider by remember { mutableStateOf(vm.settings.dataProvider) }
     var tradingSymbol by remember { mutableStateOf(vm.settings.tradingSymbol) }
     var pollingInterval by remember { mutableStateOf(vm.settings.pollingIntervalSeconds.toString()) }
+    var verifyBeforeLoad by remember { mutableStateOf(vm.settings.verifyModelBeforeLoad) }
 
     ScreenScroll {
         SectionCard(title = "إعدادات المحرك") {
@@ -40,7 +42,17 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
             Spacer(Modifier.height(4.dp)); OutlinedTextField(topK, { topK = it; topK.toIntOrNull()?.let { v -> vm.settings.ragTopK = v } }, label = { Text("عدد المصادر (K)") }, modifier = Modifier.fillMaxWidth())
         }
         Spacer(Modifier.height(8.dp))
-        SectionCard(title = "بوابة الجودة") { OutlinedTextField(gate, { gate = it; gate.toFloatOrNull()?.let { v -> vm.settings.minAccuracyGate = v } }, label = { Text("الحد الأدنى للدقة") }, modifier = Modifier.fillMaxWidth()) }
+        SectionCard(title = "بوابة الجودة") {
+            OutlinedTextField(gate, { gate = it; gate.toFloatOrNull()?.let { v -> vm.settings.minAccuracyGate = v } }, label = { Text("الحد الأدنى للدقة") }, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("التحقق من سلامة النموذج قبل التحميل", style = MaterialTheme.typography.bodyMedium)
+                    Text("يفحص SHA-256 وبنية GGUF قبل كل تحميل (موصى به)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                }
+                Switch(verifyBeforeLoad, { verifyBeforeLoad = it; vm.settings.verifyModelBeforeLoad = it })
+            }
+        }
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "مزود بيانات التداول") {
             Text("اختر المزود:", style = MaterialTheme.typography.bodyMedium)
@@ -71,7 +83,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
         CrashLogSection()
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "معلومات التطبيق") {
-            StatRow("الاسم", "AI Nucleus Studio"); StatRow("الإصدار", "3.0.0"); StatRow("minSdk", "Android 10 (29)"); StatRow("targetSdk", "Android 14 (34)")
+            StatRow("الاسم", "AI Nucleus Studio"); StatRow("الإصدار", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"); StatRow("minSdk", "Android 10 (29)"); StatRow("targetSdk", "Android 14 (34)")
             StatRow("المحرك", vm.engineBackendName)
         }
     }

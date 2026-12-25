@@ -10,6 +10,7 @@ class ModelRepository(private val app: AIApplication) {
     private val dao get() = app.database.modelDao()
     val downloader = ResumableDownloader(app, dao)
     fun observeAll() = dao.observeAll()
+    suspend fun getAll(): List<ModelEntity> = dao.getAll()
     fun observeActive() = dao.observeActive()
     suspend fun getActive(): ModelEntity? = dao.getActive()
     suspend fun getById(id: Long): ModelEntity? = dao.getById(id)

@@ -8,6 +8,12 @@ import kotlinx.coroutines.flow.Flow
 interface ModelDao {
     @Query("SELECT * FROM models ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<ModelEntity>>
+    @Query("SELECT * FROM models ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<ModelEntity>
+    @Query("SELECT COUNT(*) FROM models")
+    suspend fun countAll(): Int
+    @Query("SELECT COUNT(*) FROM models WHERE status = 'verified'")
+    suspend fun countVerified(): Int
     @Query("SELECT * FROM models WHERE id = :id")
     suspend fun getById(id: Long): ModelEntity?
     @Query("SELECT * FROM models WHERE isActive = 1 LIMIT 1")

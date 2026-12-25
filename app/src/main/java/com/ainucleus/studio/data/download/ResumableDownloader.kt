@@ -3,6 +3,7 @@ package com.ainucleus.studio.data.download
 import android.content.Context
 import android.util.Log
 import com.ainucleus.studio.data.db.dao.ModelDao
+import com.ainucleus.studio.data.integrity.GgufInspector
 import com.ainucleus.studio.data.db.entity.ModelEntity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -50,9 +51,23 @@ class ResumableDownloader(private val context: Context, private val modelDao: Mo
                 if (startBytes % (256 * 1024) < read) modelDao.updateProgress(modelId, startBytes, "downloading")
             } } finally { try { raf.close() } catch (_: Exception) {}; response.close() }
             modelDao.updateStatus(modelId, "downloaded"); setState(modelId, observe(modelId).value.copy(isCompleted = true, downloadedBytes = actualTotal, totalBytes = actualTotal))
-            val sha = sha256(partFile); val verified = model.sha256Expected == null || sha.equals(model.sha256Expected, ignoreCase = true)
-            if (verified) { if (finalFile.exists()) finalFile.delete(); partFile.renameTo(finalFile); modelDao.update(model.copy(filePath = finalFile.absolutePath, downloadedBytes = actualTotal, sha256Actual = sha, status = "verified", updatedAt = System.currentTimeMillis())); setState(modelId, DownloadState(modelId, actualTotal, actualTotal, 0, 0, false, true, false, true)); Result.success(Unit) }
-            else { modelDao.updateStatus(modelId, "error", err = "بصمة SHA-256 غير مطابقة"); Result.failure(IOException("SHA-256 mismatch")) }
+            val sha = sha256(partFile)
+            val hashOk = model.sha256Expected == null || sha.equals(model.sha256Expected, ignoreCase = true)
+            val gguf = GgufInspector.inspect(partFile)
+            if (hashOk && gguf.ok) {
+                if (finalFile.exists()) finalFile.delete()
+                partFile.renameTo(finalFile)
+                modelDao.update(model.copy(filePath = finalFile.absolutePath, downloadedBytes = actualTotal, expectedSizeBytes = actualTotal, sha256Actual = sha, status = "verified", errorMessage = null, updatedAt = System.currentTimeMillis()))
+                setState(modelId, DownloadState(modelId, actualTotal, actualTotal, 0, 0, false, true, false, true))
+                Result.success(Unit)
+            } else {
+                val msg = if (!hashOk) "بصمة SHA-256 غير مطابقة" else "ملف GGUF غير صالح: ${gguf.messageAr ?: "بنية تالفة"}"
+                try { partFile.delete() } catch (_: Exception) {}
+                modelDao.updateProgress(modelId, 0, "error")
+                modelDao.updateStatus(modelId, "error", sha, msg)
+                setState(modelId, observe(modelId).value.copy(isCompleted = false, isPaused = false, downloadedBytes = 0, totalBytes = actualTotal))
+                Result.failure(IOException(msg))
+            }
         } catch (e: Exception) { Log.e(TAG, "download failed", e); try { modelDao.updateStatus(modelId, "error", err = e.message ?: "خطأ") } catch (_: Exception) {}; Result.failure(e) }
     }
     fun pause(modelId: Long) { pauseTokens[modelId]?.set(true) }

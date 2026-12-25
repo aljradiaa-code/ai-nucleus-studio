@@ -23,6 +23,14 @@
 - التقسيم في `dataset/{train,val}.jsonl` يتبع سياسة `source_grouped_deterministic`، ويُزال أي تسرّب أسئلة/مقاطع قبل التصدير، ويُسجَّل `crossSplitLeakageRemoved` في `card.json`.
 - الترقية الافتراضية تتطلب موافقة المستخدم؛ `autoPromoteModel` في `SettingsRepository` خيار صريح (افتراضياً `false`). المرشح المرفوض يبقى في سجل الإصدارات بحالة `rejected` ولا يستبدل النموذج النشط.
 
+## سلامة النماذج والتشخيص (المرحلة 5)
+- **قبل التحميل**: `AppViewModel.loadModel` و`sendChat` (التحميل التلقائي) يمرّان عبر `ModelIntegrityService.verify` (SHA-256 + `GgufInspector` + الحجم المتوقع) عندما يكون `SettingsRepository.verifyModelBeforeLoad` مفعّلاً (افتراضياً `true`). النتيجة تُحدَّث في `ModelEntity` وتُسجَّل في `EvolutionLogEntity` بنوع `model_integrity_check`.
+- **التنزيل والاستيراد**: `ResumableDownloader` يتحقق من ترويسة GGUF بعد اكتمال التنزيل ويحذف `.part` عند فشل البصمة/البنية ويضع الحالة `error` برسالة عربية. `importTrainedModel` يرفض GGUF غير الصالح ويسجّل ملخص GGUF وبصمته في بطاقة المرشح. `promoteVersion` يعيد فحص GGUF ويشترط بقاء SHA-256 مطابقاً لبصمة الاستيراد. `LearningPipelineService` يفحص ملف المرشح قبل تحميله ويرفضه تلقائياً عند التلف (استعادة الأساس + تقطير علاجي).
+- **فحص جماعي**: شاشة «التشخيص» ومكتبة النماذج تتيحان «فحص الكل» ضمن مهمة `JobKind.MODEL_VERIFICATION` (تقدّم لكل نموذج وإجمالي)، و«تحقق» لنموذج واحد.
+- **التقرير**: زر «تشخيص الآن» يشغّل مهمة `JobKind.DIAGNOSTICS` (مع خيار الفحص العميق للترميز/التمثيلات/التوليد)، ويكتب `files/diagnostics_report.txt` القابل للمشاركة/النسخ — دون أي مفاتيح API.
+- **فحوص البناء الآلي**: يظل `ci.yml`/`nightly.yml` يشغّلان `:app:testDebugUnitTest` الذي يضم الآن `IntegrityDiagnosticsTest` (فاحص GGUF، SHA-256، قواعد السلامة، تقييم التشخيص، المنسّق).
+- **التحقق المنشور**: `models/manifest.json` و`publish-model.yml` يحملان SHA-256؛ التطبيق يعتمد `sha256Expected` إن وُجد، وإلا البصمة المرجعية المحفوظة عند أول تنزيل/استيراد (TOFU) مع تحذير.
+
 ## مجموعة العينة
 `datasets/sample/` (13 تدريب / 3 تحقق) تُستخدم للتحقق السريع من المسارات وجدولة الفحوص. التدريب الحقيقي يستخدم `datasets/current/`.
 

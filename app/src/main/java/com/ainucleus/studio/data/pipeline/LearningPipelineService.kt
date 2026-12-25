@@ -8,6 +8,7 @@ import com.ainucleus.studio.data.db.entity.ModelEntity
 import com.ainucleus.studio.data.db.entity.ModelVersionEntity
 import com.ainucleus.studio.data.eval.EvalLogic
 import com.ainucleus.studio.data.eval.EvaluationService
+import com.ainucleus.studio.data.integrity.ModelIntegrityService
 import com.ainucleus.studio.data.rag.RagService
 import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.data.settings.SpecializationProfile
@@ -45,7 +46,8 @@ class LearningPipelineService(
     private val eval: EvaluationService,
     private val gateway: InferenceGateway,
     private val settings: SettingsRepository,
-    private val teacher: TeacherService
+    private val teacher: TeacherService,
+    private val integrity: ModelIntegrityService
 ) {
     private val stateFile = File(app.filesDir, "pipeline_state.json")
     private val _state = MutableStateFlow<PipelineState?>(loadPersisted())
@@ -227,8 +229,24 @@ class LearningPipelineService(
             ), "بدء تقييم المرشح ${version.versionLabel}")
             save(st)
 
+            // فحص سلامة ملف المرشح (SHA-256 مقابل البصمة المسجلة + GGUF) قبل تحميله
+            onStage("التحقق من سلامة ملف المرشح…", 0f)
+            val check = integrity.verifyVersionFile(version) { frac -> onStage("التحقق من سلامة ملف المرشح… ${(frac * 100).toInt()}%", frac * 0.08f) }
+            if (!check.ok) {
+                runCatching { trainingRepo.rejectVersion(model.id, version.id, "ملف المرشح تالف: ${check.messageAr}") }
+                reloadEngine(baselinePath)
+                st = append(st.copy(
+                    stage = PipelineStage.REJECTED,
+                    message = "رُفض المرشح ${version.versionLabel}: ملفه تالف أو مبتور (${check.messageAr}). بقي النموذج الأساس نشطاً."
+                ), "رفض المرشح ${version.versionLabel}: فشل فحص السلامة — ${check.messageAr}")
+                log(model.id, "pipeline_candidate_rejected", "رفض المرشح ${version.versionLabel} — ملف تالف", check.messageAr, "error")
+                save(st)
+                onStage("رُفض المرشح (ملف تالف)", 1f)
+                return@withContext Result.success(st)
+            }
+
             // تحميل المرشح (الأساس يبقى مسجلاً في ModelEntity حتى قرار الترقية)
-            onStage("تحميل النموذج المرشح…", 0f)
+            onStage("تحميل النموذج المرشح…", 0.08f)
             gateway.unload()
             val loaded = gateway.load(candidatePath, settings.contextLength, settings.threadCount)
             if (!loaded) {

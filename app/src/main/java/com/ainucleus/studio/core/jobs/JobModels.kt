@@ -15,6 +15,8 @@ enum class JobKind(val labelAr: String, val group: String? = null) {
     CHAT_GENERATION("توليد محادثة"),
     DISTILLATION("تقطير معرفة"),
     KNOWLEDGE_INDEXING("فهرسة معرفة"),
+    MODEL_VERIFICATION("فحص سلامة النماذج"),
+    DIAGNOSTICS("تشخيص النظام"),
     // المسار يستخدم المحرك المحلي للتقييم/التقطير المحلي، لذا يشارك مجموعة التقييم
     // حتى لا يتنافس مع تقييم val/الاسترجاع على المحرك نفسه.
     LEARNING_PIPELINE("مسار التعلّم", GROUP_EVALUATION_VALUE),

@@ -3,6 +3,7 @@ package com.ainucleus.studio.data.training
 import android.net.Uri
 import android.util.Log
 import com.ainucleus.studio.AIApplication
+import com.ainucleus.studio.data.integrity.GgufInspector
 import com.ainucleus.studio.data.db.entity.DatasetEntity
 import com.ainucleus.studio.data.db.entity.EvolutionLogEntity
 import com.ainucleus.studio.data.db.entity.ModelEntity
@@ -374,7 +375,9 @@ class TrainingRepository(private val app: AIApplication) {
     private suspend fun finalizeImport(
         model: ModelEntity, file: File, method: String, datasetId: Long?, originalName: String
     ): Result<ModelVersionEntity> {
-        verifyGguf(file)
+        val gguf = GgufInspector.inspect(file)
+        require(gguf.ok) { "ملف GGUF غير صالح: ${gguf.messageAr ?: "بنية تالفة"}" }
+        val ggufSummary = gguf.info?.summaryAr() ?: "GGUF"
         val sha = sha256File(file)
         ensureBaselineVersion(model)
         val latest = versionDao.latest(model.id)
@@ -383,14 +386,14 @@ class TrainingRepository(private val app: AIApplication) {
             modelId = model.id, versionLabel = "v$newCode", versionCode = newCode,
             parentVersion = latest?.versionCode, trainingMethod = method, datasetId = datasetId,
             filePath = file.absolutePath, sha256 = sha, status = "candidate",
-            notes = "مرشح مستورد من مختبر التدريب: $originalName"
+            notes = "مرشح مستورد من مختبر التدريب: $originalName — $ggufSummary"
         )
         val id = versionDao.insert(v)
         app.database.evolutionDao().insert(
             EvolutionLogEntity(
                 modelId = model.id, eventType = "model_candidate_imported",
                 title = "استيراد مرشح ${v.versionLabel}",
-                description = "$originalName — الطريقة: $method — الحجم: ${file.length() / (1024 * 1024)}MB — SHA-256: ${sha.take(12)}… — بانتظار التقييم والمقارنة",
+                description = "$originalName — الطريقة: $method — الحجم: ${file.length() / (1024 * 1024)}MB — $ggufSummary — SHA-256: ${sha.take(12)}… — بانتظار التقييم والمقارنة",
                 severity = "info"
             )
         )
@@ -406,13 +409,19 @@ class TrainingRepository(private val app: AIApplication) {
         val path = version.filePath ?: error("ملف الإصدار غير مسجل")
         val file = File(path)
         require(file.exists() && file.length() > 1024) { "ملف المرشح مفقود أو غير صالح: $path" }
+        val gguf = GgufInspector.inspect(file)
+        require(gguf.ok) { "ملف المرشح GGUF غير صالح: ${gguf.messageAr ?: "بنية تالفة"}" }
+        val sha = sha256File(file)
+        version.sha256?.takeIf { it.isNotBlank() }?.let { expected ->
+            require(sha.equals(expected, ignoreCase = true)) { "بصمة ملف المرشح غير مطابقة للبصمة المسجلة — الملف تغيّر بعد الاستيراد" }
+        }
         versionDao.supersedeOthers(modelId, versionId)
         versionDao.setStatus(versionId, "current")
         app.database.modelDao().update(
             model.copy(
-                filePath = file.absolutePath, sha256Actual = version.sha256, expectedSizeBytes = file.length(),
+                filePath = file.absolutePath, sha256Actual = sha, expectedSizeBytes = file.length(),
                 downloadedBytes = file.length(), version = version.versionLabel, status = "verified",
-                updatedAt = System.currentTimeMillis()
+                errorMessage = null, updatedAt = System.currentTimeMillis()
             )
         )
         app.database.evolutionDao().insert(
@@ -441,13 +450,6 @@ class TrainingRepository(private val app: AIApplication) {
             )
         )
         version.copy(status = "rejected")
-    }
-
-    private fun verifyGguf(file: File) {
-        val header = ByteArray(4)
-        file.inputStream().use { it.read(header) }
-        val magic = String(header, Charsets.US_ASCII)
-        require(magic == "GGUF") { "الملف ليس GGUF صالحاً (التوقيع: $magic). تأكد من دمجه وتحويله عبر merge_to_gguf.sh" }
     }
 
     private fun sha256File(file: File): String {

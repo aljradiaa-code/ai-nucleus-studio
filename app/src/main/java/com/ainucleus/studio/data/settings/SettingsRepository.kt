@@ -43,6 +43,11 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_PROMOTE, false)
         set(v) { prefs.edit().putBoolean(KEY_AUTO_PROMOTE, v).apply() }
 
+    /** فحص SHA-256 وبنية GGUF قبل كل تحميل للنموذج (افتراضياً true — حماية من الملفات التالفة). */
+    var verifyModelBeforeLoad: Boolean
+        get() = prefs.getBoolean(KEY_VERIFY_BEFORE_LOAD, true)
+        set(v) { prefs.edit().putBoolean(KEY_VERIFY_BEFORE_LOAD, v).apply() }
+
     // مفتاح Twelve Data API لجلب أسعار XAU/USD
     var twelveDataApiKey: String
         get() = prefs.getString(KEY_TWELVEDATA_KEY, "") ?: ""
@@ -94,5 +99,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTO_TRADE_GATE = "auto_trade_gate"
         private const val KEY_TRADE_FEEDBACK = "trade_feedback_enabled"
         private const val KEY_AUTO_PROMOTE = "auto_promote_model"
+        private const val KEY_VERIFY_BEFORE_LOAD = "verify_model_before_load"
     }
 }

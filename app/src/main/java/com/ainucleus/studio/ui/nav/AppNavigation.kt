@@ -32,6 +32,7 @@ import com.ainucleus.studio.ui.AppViewModelFactory
 import com.ainucleus.studio.ui.screens.arena.ArenaScreen
 import com.ainucleus.studio.ui.screens.backtest.BacktestScreen
 import com.ainucleus.studio.ui.screens.chat.ChatScreen
+import com.ainucleus.studio.ui.screens.diagnostics.DiagnosticsScreen
 import com.ainucleus.studio.ui.screens.evaluation.EvaluationScreen
 import com.ainucleus.studio.ui.screens.evolution.EvolutionScreen
 import com.ainucleus.studio.ui.screens.knowledge.KnowledgeScreen
@@ -108,6 +109,7 @@ fun AppNavigation() {
                 composable(Screen.Backtest.route) { BacktestScreen(vm, nav) }
                 composable(Screen.Portfolio.route) { PortfolioScreen(vm, nav) }
                 composable(Screen.Settings.route) { SettingsScreen(vm, nav) }
+                composable(Screen.Diagnostics.route) { DiagnosticsScreen(vm, nav) }
             }
         }
     }

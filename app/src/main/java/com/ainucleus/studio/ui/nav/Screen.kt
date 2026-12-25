@@ -18,6 +18,7 @@ enum class Screen(val route: String, val titleAr: String, val icon: ImageVector)
     Trading("trading", "التداول", Icons.Filled.TrendingUp),
     Backtest("backtest", "الباكتيست", Icons.Filled.ShowChart),
     Portfolio("portfolio", "المحفظة", Icons.Filled.AccountBalanceWallet),
-    Settings("settings", "الإعدادات", Icons.Filled.Settings);
+    Settings("settings", "الإعدادات", Icons.Filled.Settings),
+    Diagnostics("diagnostics", "التشخيص", Icons.Filled.MonitorHeart);
     companion object { val mainScreens = entries.toList() }
 }

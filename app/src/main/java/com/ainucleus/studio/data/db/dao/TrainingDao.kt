@@ -42,6 +42,8 @@ interface TrainingDao {
     @Query("SELECT COUNT(*) FROM training_examples WHERE datasetId = :dsId AND isApproved = 1 AND isDuplicate = 0") suspend fun countApproved(dsId: Long): Int
     @Query("SELECT COUNT(*) FROM training_examples WHERE datasetId = :dsId AND isApproved = 1 AND isDuplicate = 0 AND split = 'train'") suspend fun countTrain(dsId: Long): Int
     @Query("SELECT COUNT(*) FROM training_examples WHERE datasetId = :dsId AND isApproved = 1 AND isDuplicate = 0 AND split = 'val'") suspend fun countVal(dsId: Long): Int
+    @Query("SELECT COUNT(*) FROM datasets") suspend fun countAllDatasets(): Int
+    @Query("SELECT COUNT(*) FROM training_examples") suspend fun countAllExamples(): Int
 }
 
 @Dao
@@ -53,6 +55,8 @@ interface EvalDao {
     suspend fun latest(modelId: Long): EvaluationEntity?
     @Query("SELECT * FROM evaluations WHERE modelId = :modelId AND evalType = :type ORDER BY createdAt DESC LIMIT 1")
     suspend fun latestOfType(modelId: Long, type: String): EvaluationEntity?
+    @Query("SELECT COUNT(*) FROM evaluations")
+    suspend fun countAll(): Int
 }
 
 @Dao
@@ -70,6 +74,8 @@ interface EvolutionDao {
     @Query("SELECT * FROM weaknesses WHERE id = :id") suspend fun getWeakness(id: Long): WeaknessEntity?
     @Query("UPDATE weaknesses SET status = :s WHERE id = :id") suspend fun setWeaknessStatus(id: Long, s: String)
     @Query("UPDATE weaknesses SET status = :s WHERE modelId = :modelId AND status = 'open'") suspend fun setAllWeaknessStatus(modelId: Long, s: String)
+    @Query("SELECT COUNT(*) FROM evolution_log") suspend fun countAll(): Int
+    @Query("SELECT COUNT(*) FROM weaknesses WHERE status = 'open'") suspend fun countOpenWeaknesses(): Int
 }
 
 @Dao
@@ -78,6 +84,10 @@ interface VersionDao {
     @Update suspend fun update(v: ModelVersionEntity)
     @Query("SELECT * FROM model_versions WHERE modelId = :modelId ORDER BY versionCode DESC")
     fun observe(modelId: Long): Flow<List<ModelVersionEntity>>
+    @Query("SELECT * FROM model_versions")
+    suspend fun getAll(): List<ModelVersionEntity>
+    @Query("SELECT COUNT(*) FROM model_versions WHERE status = 'candidate'")
+    suspend fun countCandidates(): Int
     @Query("SELECT * FROM model_versions WHERE modelId = :modelId ORDER BY versionCode DESC LIMIT 1")
     suspend fun latest(modelId: Long): ModelVersionEntity?
     @Query("SELECT * FROM model_versions WHERE id = :id") suspend fun getById(id: Long): ModelVersionEntity?

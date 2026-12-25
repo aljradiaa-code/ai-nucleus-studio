@@ -11,7 +11,10 @@ import com.ainucleus.studio.core.jobs.JobManager
 import com.ainucleus.studio.core.jobs.JobStartResult
 import com.ainucleus.studio.core.jobs.JobState
 import com.ainucleus.studio.data.db.entity.ModelEntity
+import com.ainucleus.studio.data.diagnostics.DiagnosticsReport
+import com.ainucleus.studio.data.diagnostics.DiagnosticsService
 import com.ainucleus.studio.data.eval.EvaluationService
+import com.ainucleus.studio.data.integrity.ModelHealthReport
 import com.ainucleus.studio.data.pipeline.PipelineConfig
 import com.ainucleus.studio.data.pipeline.PipelineState
 import com.ainucleus.studio.data.rag.RagService
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +49,8 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     val distillationService = container.distillationService
     val pipelineService = container.pipelineService
     val pipelineState: StateFlow<PipelineState?> = pipelineService.state
+    val integrityService = container.integrityService
+    val diagnosticsService = container.diagnosticsService
     val tradingRepo = container.tradingRepo
 
     private val inference = container.inference
@@ -53,8 +59,136 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     /** حالة كل المهام النشطة والمنتهية (آخر 50 منتهية) — مصدر الحقيقة للشاشات. */
     val jobs: StateFlow<Map<String, JobState>> = jobManager.jobs
 
-    /** قياسات بوابة الاستدلال (انتظار/تنفيذ) — للاستخدام في التشخيص لاحقًا. */
+    /** قياسات بوابة الاستدلال (انتظار/تنفيذ) — تُعرض في شاشة التشخيص. */
     val inferenceMetrics = inference.metrics
+
+    // ===== سلامة النماذج + التشخيص (المرحلة 5) =====
+    private val _modelHealth = MutableStateFlow<Map<Long, ModelHealthReport>>(emptyMap())
+    val modelHealth: StateFlow<Map<Long, ModelHealthReport>> = _modelHealth.asStateFlow()
+
+    private val _diagnosticsReport = MutableStateFlow<DiagnosticsReport?>(null)
+    val diagnosticsReport: StateFlow<DiagnosticsReport?> = _diagnosticsReport.asStateFlow()
+
+    val diagnosticsRunning: StateFlow<Boolean> = jobManager.jobs
+        .map { map -> map.values.any { it.kind == JobKind.DIAGNOSTICS && it.isActive } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** تحديث فحص السلامة السريع لكل النماذج (بنية GGUF + الحجم دون إعادة حساب SHA). */
+    fun refreshModelHealth() = viewModelScope.launch {
+        refreshModelHealthInternal()
+    }
+
+    private suspend fun refreshModelHealthInternal() {
+        val models = withContext(Dispatchers.IO) { modelRepo.getAll() }
+        val fresh = withContext(Dispatchers.IO) {
+            models.associate { m ->
+                val light = integrityService.lightCheck(m)
+                val prev = _modelHealth.value[m.id]
+                // لا نستبدل فحصاً عميقاً سابقاً بنفس الحجم بفحص سريع
+                val keepDeep = prev != null && prev.hashChecked && prev.fileSize == light.fileSize &&
+                    prev.status == light.status && prev.sha256Actual == light.sha256Actual
+                m.id to if (keepDeep) prev!! else light
+            }
+        }
+        _modelHealth.value = fresh
+    }
+
+    /** فحص كامل (SHA-256 + GGUF) لنموذج واحد عبر JobManager مع تحديث الحالة وقاعدة البيانات. */
+    fun verifyModel(model: ModelEntity): JobStartResult {
+        val active = jobManager.activeJob(JobKind.MODEL_VERIFICATION)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        return jobManager.start(JobKind.MODEL_VERIFICATION, "التحقق من سلامة ${model.name}…") {
+            val report = integrityService.verify(
+                model, useCache = false, persist = true, logEvent = true
+            ) { frac ->
+                update(progress = frac, message = "التحقق من ${model.name}: ${(frac * 100).toInt()}%")
+            }
+            _modelHealth.update { it + (model.id to report) }
+            if (model.isActive && !report.loadable) {
+                _engineStatus.value = "النموذج النشط غير سليم: ${report.summaryAr()}"
+            }
+            "${model.name} ${model.version}: ${report.summaryAr()}"
+        }
+    }
+
+    /** فحص كامل لكل النماذج المثبتة (SHA-256 + GGUF) مع تقدّم إجمالي. */
+    fun verifyAllModels(): JobStartResult {
+        val active = jobManager.activeJob(JobKind.MODEL_VERIFICATION)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        return jobManager.start(JobKind.MODEL_VERIFICATION, "فحص سلامة جميع النماذج…") {
+            val models = withContext(Dispatchers.IO) { modelRepo.getAll() }
+            if (models.isEmpty()) return@start "لا توجد نماذج مثبتة لفحصها"
+            var healthy = 0
+            var warn = 0
+            var unverified = 0
+            var bad = 0
+            models.forEachIndexed { index, model ->
+                ensureActive()
+                val report = integrityService.verify(
+                    model, useCache = false, persist = true, logEvent = false
+                ) { frac ->
+                    val overall = (index + frac) / models.size
+                    update(
+                        progress = overall,
+                        message = "فحص ${index + 1}/${models.size}: ${model.name} (${(frac * 100).toInt()}%)"
+                    )
+                }
+                _modelHealth.update { it + (model.id to report) }
+                when (report.status) {
+                    com.ainucleus.studio.data.integrity.HealthStatus.HEALTHY -> healthy++
+                    com.ainucleus.studio.data.integrity.HealthStatus.WARNING -> warn++
+                    com.ainucleus.studio.data.integrity.HealthStatus.UNVERIFIED -> unverified++
+                    else -> bad++
+                }
+            }
+            if (bad > 0) {
+                activeModel.value?.let { m ->
+                    _modelHealth.value[m.id]?.takeIf { !it.loadable }?.let { r ->
+                        _engineStatus.value = "النموذج النشط غير سليم: ${r.summaryAr()}"
+                    }
+                }
+            }
+            "فحص ${models.size} نموذجاً: $healthy سليم • $warn تحذير • $bad تالف/مفقود" +
+                if (unverified > 0) " • $unverified غير مكتمل التنزيل" else ""
+        }
+    }
+
+    /** تشغيل التشخيص الشامل (اختياريًا مع فحص عميق للتوليد/التمثيلات). */
+    fun runDiagnostics(deepProbe: Boolean = false): JobStartResult {
+        val active = jobManager.activeJob(JobKind.DIAGNOSTICS)
+        if (active != null) return JobStartResult.AlreadyActive(active)
+        return jobManager.start(
+            JobKind.DIAGNOSTICS,
+            if (deepProbe) "تشخيص عميق للنظام…" else "تشخيص النظام…"
+        ) {
+            val report = diagnosticsService.run(deepProbe = deepProbe) { msg ->
+                update(message = msg)
+            }
+            _diagnosticsReport.value = report
+            val ok = report.checks.count { it.severity == com.ainucleus.studio.data.diagnostics.DiagSeverity.OK }
+            val warn = report.checks.count { it.severity == com.ainucleus.studio.data.diagnostics.DiagSeverity.WARN }
+            val err = report.checks.count { it.severity == com.ainucleus.studio.data.diagnostics.DiagSeverity.ERROR }
+            "التشخيص: ${report.overall.labelAr} — $ok سليم • $warn تحذير • $err خطأ"
+        }
+    }
+
+    /** بوابة سلامة قبل تحميل النموذج: تعيد رسالة خطأ عربية أو null إن كان التحميل مسموحاً. */
+    private suspend fun integrityGuardForLoad(model: ModelEntity, onStage: (String) -> Unit = {}): String? {
+        if (!settings.verifyModelBeforeLoad) return null
+        onStage("التحقق من سلامة النموذج (SHA-256 + GGUF)…")
+        val report = try {
+            integrityService.verify(model, useCache = true, persist = true, logEvent = false) { frac ->
+                onStage("التحقق من سلامة النموذج: ${(frac * 100).toInt()}%")
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            return "تعذّر التحقق من سلامة النموذج: ${e.message ?: e.javaClass.simpleName}"
+        }
+        _modelHealth.update { it + (model.id to report) }
+        return if (report.loadable) null else
+            "فشل فحص سلامة النموذج: ${report.summaryAr()}.\n\nأعد تنزيل النموذج أو استورد ملف GGUF سليماً من مختبر التدريب."
+    }
 
     val isEngineLoaded: Boolean get() = inference.isLoaded
     val engineBackendName: String get() = inference.backendName
@@ -355,6 +489,12 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         _isLoadingModel.value = true
         _engineStatus.value = "جارٍ تحميل النموذج… (${model.name})"
         try {
+            val guardError = integrityGuardForLoad(model) { msg -> _engineStatus.value = msg }
+            if (guardError != null) {
+                _engineStatus.value = guardError
+                return@launch
+            }
+            _engineStatus.value = "جارٍ تحميل النموذج… (${model.name})"
             val ok = inference.load(model.filePath, settings.contextLength, settings.threadCount)
             if (ok) {
                 _engineStatus.value = "محرك: ${inference.backendName} | ذاكرة: ${inference.memoryMB}MB"
@@ -408,6 +548,11 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
                 if (!inference.isLoaded) {
                     if (model.filePath.isBlank()) {
                         throw IllegalStateException("ملف النموذج غير موجود. ارفع النموذج أو نزّله من المكتبة.")
+                    }
+                    val guardError = integrityGuardForLoad(model) { msg -> update(message = msg) }
+                    if (guardError != null) {
+                        _engineStatus.value = guardError
+                        throw IllegalStateException(guardError)
                     }
                     checkMemoryBeforeLoad(model)?.let { throw IllegalStateException(it) }
                     update(message = "جارٍ تحميل النموذج…")
