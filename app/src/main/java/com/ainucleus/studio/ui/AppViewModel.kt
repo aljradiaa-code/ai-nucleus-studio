@@ -734,6 +734,25 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         }
     }
 
+    /** حذف مستند معرفي وكل مقاطعه ثم تحديث الإحصاءات — لتقليل الضجيج ورفع دقة الاسترجاع. */
+    fun deleteKnowledgeDocument(
+        model: ModelEntity,
+        doc: com.ainucleus.studio.data.db.entity.DocumentEntity,
+        onDone: (String) -> Unit
+    ) = viewModelScope.launch {
+        try {
+            val removed = knowledgeRepo.deleteDocument(doc)
+            _retrievalTest.value = null
+            evolutionRepo.log(model.id, "knowledge_delete", "حذف مستند معرفي", "${doc.fileName} — أُزيل $removed مقطعاً")
+            loadKnowledgeStats(model.id)
+            onDone("حُذف المستند ${doc.fileName} مع $removed مقطعاً ✓")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            onDone("فشل حذف المستند: ${e.message}")
+        }
+    }
+
     fun setSpecialization(profile: SpecializationProfile) { _specialization.value = profile }
     fun loadSpecialization(model: ModelEntity) { _specialization.value = SpecializationProfile.default(model) }
 

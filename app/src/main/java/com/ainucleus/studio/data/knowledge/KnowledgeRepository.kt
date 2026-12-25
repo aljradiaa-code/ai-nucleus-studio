@@ -1,6 +1,7 @@
 package com.ainucleus.studio.data.knowledge
 
 import android.net.Uri
+import androidx.room.withTransaction
 import com.ainucleus.studio.AIApplication
 import com.ainucleus.studio.data.db.entity.DocumentEntity
 import com.ainucleus.studio.data.db.entity.EvolutionLogEntity
@@ -28,6 +29,14 @@ class KnowledgeRepository(private val app: AIApplication) {
     suspend fun getChunks(modelId: Long) = dao.getChunks(modelId)
     suspend fun search(modelId: Long, query: String, limit: Int = 20) = dao.searchChunks(modelId, query, limit)
     suspend fun approveChunk(id: Long, v: Boolean) = dao.setChunkApproved(id, v)
-    suspend fun deleteDocument(doc: DocumentEntity) = withContext(Dispatchers.IO) { dao.deleteDocument(doc) }
+    /** يحذف المستند ومقاطعه معاً في معاملة واحدة ويعيد عدد المقاطع المحذوفة. */
+    suspend fun deleteDocument(doc: DocumentEntity): Int = withContext(Dispatchers.IO) {
+        app.database.withTransaction {
+            val chunkCount = dao.getChunksOf(doc.id).size
+            dao.deleteChunksOf(doc.id)
+            dao.deleteDocument(doc)
+            chunkCount
+        }
+    }
     suspend fun approveDocument(docId: Long) = withContext(Dispatchers.IO) { dao.updateDocStatus(docId, "approved") }
 }

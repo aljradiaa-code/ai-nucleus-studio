@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -28,6 +29,8 @@ import kotlinx.coroutines.launch
 fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
     val active by vm.activeModel.collectAsState(); val scope = rememberCoroutineScope(); val ctx = LocalContext.current
     var lastImport by remember { mutableStateOf<String?>(null) }
+    var libraryStatus by remember { mutableStateOf<String?>(null) }
+    var pendingDelete by remember { mutableStateOf<com.ainucleus.studio.data.db.entity.DocumentEntity?>(null) }
     var indexing by remember { mutableStateOf(false) }
     val ragProgress by vm.ragIndexProgress.collectAsState()
     var docs by remember { mutableStateOf<List<com.ainucleus.studio.data.db.entity.DocumentEntity>>(emptyList()) }
@@ -81,14 +84,29 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
         SectionCard(title = "مكتبة معرفة النموذج") {
             if (docs.isEmpty()) Text("لا توجد مستندات بعد.")
             else LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                items(docs) { d ->
+                items(docs, key = { it.id }) { d ->
                     Surface(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        Column(Modifier.padding(8.dp)) {
-                            Text(d.fileName, style = MaterialTheme.typography.bodyMedium)
-                            Text("النوع: ${d.fileType} • الصفحات: ${d.pageCount} • المقاطع: ${d.totalChunks} • الحالة: ${if (d.status == "approved") "معتمد" else d.status}", style = MaterialTheme.typography.labelSmall)
+                        Row(Modifier.padding(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(d.fileName, style = MaterialTheme.typography.bodyMedium)
+                                Text("النوع: ${d.fileType} • الصفحات: ${d.pageCount} • المقاطع: ${d.totalChunks} • الحالة: ${if (d.status == "approved") "معتمد" else d.status}", style = MaterialTheme.typography.labelSmall)
+                            }
+                            TextButton(onClick = { pendingDelete = d }, enabled = !indexing) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("حذف", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
+            }
+            libraryStatus?.let { msg ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (msg.startsWith("فشل")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -171,6 +189,25 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
                 }
             }
         }
+    }
+
+    val toDelete = pendingDelete
+    if (toDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("حذف المستند؟") },
+            text = { Text("سيُحذف «${toDelete.fileName}» وكل مقاطعه (${toDelete.totalChunks}) من مكتبة معرفة النموذج نهائياً. لا تُحذف بقية المستندات.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    val m = active
+                    if (m != null) {
+                        vm.deleteKnowledgeDocument(m, toDelete) { msg -> libraryStatus = msg }
+                    }
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("إلغاء") } }
+        )
     }
 }
 private fun queryFileName(ctx: android.content.Context, uri: Uri): String { var name = "document"; ctx.contentResolver.query(uri, null, null, null, null)?.use { c -> val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME); if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) }; return name }
