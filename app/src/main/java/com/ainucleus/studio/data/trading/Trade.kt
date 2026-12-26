@@ -74,7 +74,10 @@ data class BacktestResult(
     val lessons: List<String> = emptyList(),
     val comparison: PerformanceComparison? = null,
     val failedAnalyses: Int = 0,
-    val candlesEvaluated: Int = 0
+    val candlesEvaluated: Int = 0,
+    val signalCalls: Int = 0,
+    val lessonCalls: Int = 0,
+    val mode: BacktestMode = BacktestMode.LLM
 )
 
 data class PerformanceComparison(

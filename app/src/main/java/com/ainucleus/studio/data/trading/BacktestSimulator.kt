@@ -6,6 +6,9 @@ import kotlinx.coroutines.ensureActive
 import kotlin.math.abs
 import kotlin.math.sqrt
 
+/** وضع الباكتيست: تقني سريع بلا LLM أو تحليل بالـ LLM مع سقف استدعاءات. */
+enum class BacktestMode { TECHNICAL, LLM }
+
 /** إعدادات الباكتيست — قابلة للاختبار بدون Android. */
 data class BacktestConfig(
     val initialBalance: Float = 10000f,
@@ -16,7 +19,14 @@ data class BacktestConfig(
     val defaultStopLossPct: Float = 0.02f,
     val defaultTakeProfitPct: Float = 0.04f,
     val minConfidence: Float = 0.5f,
-    val minBars: Int = 10
+    val minBars: Int = 10,
+    val mode: BacktestMode = BacktestMode.LLM,
+    /** 0 = بلا سقف؛ يُطبَّق فقط على استدعاءات مزوّد الإشارة (LLM في وضع LLM). */
+    val maxSignalCalls: Int = 0,
+    /** 0 = بلا سقف؛ سقف استدعاءات توليد الدروس. */
+    val maxLessonCalls: Int = 0,
+    /** أقل عدد شموع بين تحليلين مُحفَّزين باختراق (0 = بلا قيد). */
+    val eventCooldown: Int = 0
 )
 
 /**
@@ -40,7 +50,8 @@ class BacktestSimulator {
         lessonProvider: suspend (Trade) -> String? = { null },
         onProgress: (Int, Int, Portfolio) -> Unit = { _, _, _ -> },
         onTrade: (Trade) -> Unit = {},
-        onEvent: (BacktestEvent) -> Unit = {}
+        onEvent: (BacktestEvent) -> Unit = {},
+        onCalls: (signalCalls: Int, lessonCalls: Int) -> Unit = { _, _ -> }
     ): BacktestResult {
         currentCoroutineContext().ensureActive()
 
@@ -59,6 +70,9 @@ class BacktestSimulator {
         val interval = config.analysisInterval.coerceAtLeast(1)
         val minConfidence = config.minConfidence.coerceIn(0f, 1f)
         val riskFraction = config.riskPerTrade.coerceIn(0f, 1f)
+        val maxSignalCalls = config.maxSignalCalls.coerceAtLeast(0)
+        val maxLessonCalls = config.maxLessonCalls.coerceAtLeast(0)
+        val cooldown = config.eventCooldown.coerceAtLeast(0)
 
         var balance = config.initialBalance
         var peakEquity = balance
@@ -70,6 +84,8 @@ class BacktestSimulator {
         var lastAnalysisIndex = startIndex - interval
         var failedAnalyses = 0
         var candlesEvaluated = 0
+        var signalCalls = 0
+        var lessonCalls = 0
         val trades = ArrayList<Trade>()
         val lessons = ArrayList<String>()
 
@@ -112,24 +128,31 @@ class BacktestSimulator {
                     takeProfit = 0f
                     closedThisBar = true
                     lastAnalysisIndex = i
-                    try {
-                        val lesson = lessonProvider(closed)
-                        if (!lesson.isNullOrBlank()) lessons.add(lesson)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        // فشل تحليل الدرس لا يفسد نتيجة الصفقة
+                    if (maxLessonCalls == 0 || lessonCalls < maxLessonCalls) {
+                        lessonCalls++
+                        onCalls(signalCalls, lessonCalls)
+                        try {
+                            val lesson = lessonProvider(closed)
+                            if (!lesson.isNullOrBlank()) lessons.add(lesson)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            // فشل تحليل الدرس لا يفسد نتيجة الصفقة
+                        }
                     }
                 }
             }
 
             // 2) فحص إشارة دخول جديدة — لا ندخل في شمعة الخروج نفسها ولا في آخر شمعة (لا فائدة زمنية).
-            val eventTriggered = i >= LOOKBACK && isBreakout(execCandles, i, current.close)
+            val eventTriggered = i >= LOOKBACK && (i - lastAnalysisIndex) >= cooldown && isBreakout(execCandles, i, current.close)
             val dueForAnalysis = (i - lastAnalysisIndex >= interval) || eventTriggered
-            if (openTrade == null && !closedThisBar && i < lastIndex && balance > 0f && dueForAnalysis) {
+            val capReached = maxSignalCalls > 0 && signalCalls >= maxSignalCalls
+            if (openTrade == null && !closedThisBar && i < lastIndex && balance > 0f && dueForAnalysis && !capReached) {
                 val window = buildWindow(sortedByTf, current.time, maxWindow, minBars)
                 if ((window[execTf]?.size ?: 0) >= minBars) {
                     lastAnalysisIndex = i
+                    signalCalls++
+                    onCalls(signalCalls, lessonCalls)
                     val signal = try {
                         signalProvider(window)
                     } catch (ce: CancellationException) {
@@ -195,12 +218,16 @@ class BacktestSimulator {
             onTrade(closed)
             onEvent(BacktestEvent.TradeClosed(closed))
             openTrade = null
-            try {
-                val lesson = lessonProvider(closed)
-                if (!lesson.isNullOrBlank()) lessons.add(lesson)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {}
+            if (maxLessonCalls == 0 || lessonCalls < maxLessonCalls) {
+                lessonCalls++
+                onCalls(signalCalls, lessonCalls)
+                try {
+                    val lesson = lessonProvider(closed)
+                    if (!lesson.isNullOrBlank()) lessons.add(lesson)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {}
+            }
         }
 
         val winners = trades.count { it.pnl > 0f }
@@ -227,7 +254,10 @@ class BacktestSimulator {
             trades = trades.toList(),
             lessons = lessons.toList(),
             failedAnalyses = failedAnalyses,
-            candlesEvaluated = candlesEvaluated
+            candlesEvaluated = candlesEvaluated,
+            signalCalls = signalCalls,
+            lessonCalls = lessonCalls,
+            mode = config.mode
         )
         onEvent(BacktestEvent.Completed(result))
         return result
@@ -392,7 +422,8 @@ class BacktestSimulator {
         profitFactor = 0f,
         sharpeRatio = 0f,
         finalBalance = config.initialBalance,
-        trades = emptyList()
+        trades = emptyList(),
+        mode = config.mode
     )
 
     companion object {

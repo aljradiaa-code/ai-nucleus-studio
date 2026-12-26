@@ -18,6 +18,7 @@ import androidx.navigation.NavHostController
 import com.ainucleus.studio.core.jobs.JobKind
 import com.ainucleus.studio.core.jobs.JobState
 import com.ainucleus.studio.core.jobs.JobStatus
+import com.ainucleus.studio.data.trading.BacktestMode
 import com.ainucleus.studio.data.trading.BacktestReplayController
 import com.ainucleus.studio.data.trading.Candle
 import com.ainucleus.studio.data.trading.CsvReader
@@ -45,6 +46,8 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
     val ctx = LocalContext.current
     val reader = remember { CsvReader() }
     var replaySpeed by remember { mutableStateOf(4f) }
+    var mode by remember { mutableStateOf(BacktestMode.TECHNICAL) }
+    var maxLlmCallsText by remember { mutableStateOf("20") }
 
     // الحالة كلها مشتقة من JobManager — لا يوجد علم running محلي.
     val backtestJobs = remember(jobs) {
@@ -113,7 +116,7 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
 
     ScreenScroll {
         SectionCard(title = "رفع ملفات CSV (4 فريمات)") {
-            if (active == null) Text("فعّل نموذجاً أولاً.", color = MaterialTheme.colorScheme.error)
+            if (active == null) Text("فعّل نموذجاً أولاً (يكفي معرّفه في الوضع التقني، أما وضع LLM فيتطلب تحميله).", color = MaterialTheme.colorScheme.error)
             else {
                 Text("البنية: Date;Open;High;Low;Close;Volume — يدعم الفواصل , ; Tab والتواريخ yyyy.MM.dd / ISO")
                 Spacer(Modifier.height(8.dp))
@@ -262,15 +265,64 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Button(onClick = { vm.stopBacktest() }) { Text("إيقاف") }
+                Spacer(Modifier.height(4.dp))
+                Text("الإلغاء تعاوني: يتوقف عند أقرب شمعة/استدعاء التالي.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
             } else {
+                Text("وضع التشغيل", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = mode == BacktestMode.TECHNICAL,
+                        onClick = { mode = BacktestMode.TECHNICAL },
+                        label = { Text("تقني سريع (بلا LLM)") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = mode == BacktestMode.LLM,
+                        onClick = { mode = BacktestMode.LLM },
+                        label = { Text("LLM بسقف استدعاءات") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (mode == BacktestMode.LLM) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = maxLlmCallsText,
+                        onValueChange = { maxLlmCallsText = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text("أقصى عدد استدعاءات LLM (1–200)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!vm.isEngineLoaded) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("وضع LLM يتطلب تحميل النموذج — حمّله من ساحة النموذج أو استخدم الوضع التقني السريع.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Spacer(Modifier.height(4.dp))
+                    Text("إشارات EMA/RSI/ATR محلية فورية بلا استدعاءات LLM — مناسبة للاختبار السريع وقابلية التكرار.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                }
+                val maxCalls = (maxLlmCallsText.toIntOrNull() ?: 20).coerceIn(1, 200)
+                val (evalBars, estCalls) = remember(mode, maxCalls, candlesByTf.toMap()) {
+                    vm.estimateBacktest(mode, maxCalls, candlesByTf.toMap())
+                }
+                if (allUploaded) {
+                    Spacer(Modifier.height(4.dp))
+                    val estimate = if (mode == BacktestMode.TECHNICAL) {
+                        "تقدير: ~$evalBars شمعة تقييم — فوري (أقل من ثانية عادةً)"
+                    } else {
+                        val mins = (estCalls * 25 + 59) / 60
+                        "تقدير: ~$evalBars شمعة تقييم — حتى $estCalls استدعاء LLM (~$mins دقيقة كحد أقصى تقديري)"
+                    }
+                    Text(estimate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                }
+                Spacer(Modifier.height(6.dp))
                 Button(
                     onClick = {
                         val model = active ?: return@Button
                         if (allUploaded) {
-                            vm.startBacktest(candlesByTf.toMap(), model.id, symbol)
+                            vm.startBacktest(candlesByTf.toMap(), model.id, symbol, mode, maxCalls)
                         }
                     },
-                    enabled = allUploaded && active != null,
+                    enabled = allUploaded && active != null && (mode == BacktestMode.TECHNICAL || vm.isEngineLoaded),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("ابدأ الباكتيست") }
                 if (!allUploaded && active != null) {
@@ -304,6 +356,9 @@ fun BacktestScreen(vm: AppViewModel, nav: NavHostController) {
                 StatRow("الرصيد", fmt(r.finalBalance))
                 if (r.profitFactor.isFinite()) StatRow("معامل الربح", fmt(r.profitFactor))
                 if (r.candlesEvaluated > 0) StatRow("الشموع المُحلَّلة", "${r.candlesEvaluated}")
+                StatRow("الوضع", if (r.mode == BacktestMode.TECHNICAL) "تقني سريع (بلا LLM)" else "LLM")
+                StatRow("استدعاءات التحليل", "${r.signalCalls}")
+                StatRow("استدعاءات الدروس", "${r.lessonCalls}")
                 if (r.failedAnalyses > 0) StatRow("تحليلات فاشلة", "${r.failedAnalyses}")
             }
         }

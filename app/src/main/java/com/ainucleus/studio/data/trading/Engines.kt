@@ -32,10 +32,12 @@ class TradingEngine(private val gateway: InferenceGateway, private val memory: T
         candles: Map<Timeframe, List<Candle>>,
         symbol: String,
         modelId: Long,
-        priority: InferencePriority = InferencePriority.BACKTEST
+        priority: InferencePriority = InferencePriority.BACKTEST,
+        includeLessons: Boolean = true
     ): TradeSignal {
         val fullContext = contextBuilder.buildFullContext(candles, symbol)
-        val lessons = try {
+        // في الباكتيست نفصل التحليل عن ذاكرة المحفظة الورقية (includeLessons=false) حتى لا تتلوث النتائج بدروس الصفقات الحية.
+        val lessons = if (!includeLessons) emptyList() else try {
             memory.getRecentLessons(modelId, 5)
         } catch (ce: CancellationException) {
             throw ce
@@ -62,9 +64,10 @@ class TradingEngine(private val gateway: InferenceGateway, private val memory: T
 }
 
 /**
- * محرك الباكتيست: يغلف [BacktestSimulator] النقي ويغذّيه بإشارات [TradingEngine]
- * ودروس [FeedbackLoop.analyzeTrade] دون أي كتابة في قاعدة البيانات —
- * فلا تتلوث المحفظة الورقية ولا ذاكرة الدروس بنتائج المحاكاة التاريخية.
+ * محرك الباكتيست: يغلف [BacktestSimulator] النقي:
+ *  - وضع TECHNICAL: إشارات [TechnicalSignalEngine] النقية ودروس تقنية محلية — بلا أي استدعاء LLM، فوري وقابل للتكرار.
+ *  - وضع LLM: إشارات [TradingEngine] ودروس [FeedbackLoop.analyzeTrade] مع سقف استدعاءات (config.maxSignalCalls/maxLessonCalls)
+ *    وفصل عن ذاكرة المحفظة الورقية (includeLessons=false) ودون أي كتابة في قاعدة البيانات.
  */
 class BacktestEngine(
     private val gateway: InferenceGateway,
@@ -72,6 +75,7 @@ class BacktestEngine(
     private val feedbackLoop: FeedbackLoop
 ) {
     private val tradingEngine = TradingEngine(gateway, memory)
+    private val technicalEngine = TechnicalSignalEngine()
     private val simulator = BacktestSimulator()
 
     suspend fun runBacktest(
@@ -81,23 +85,28 @@ class BacktestEngine(
         config: BacktestConfig = BacktestConfig(),
         onProgress: (Int, Int, Portfolio) -> Unit = { _, _, _ -> },
         onTrade: (Trade) -> Unit = {},
-        onEvent: (BacktestEvent) -> Unit = {}
+        onEvent: (BacktestEvent) -> Unit = {},
+        onCalls: (signalCalls: Int, lessonCalls: Int) -> Unit = { _, _ -> }
     ): BacktestResult {
+        val technical = config.mode == BacktestMode.TECHNICAL
         val result = simulator.run(
             candlesByTimeframe = candlesByTimeframe,
             modelId = modelId,
             symbol = symbol,
             config = config,
             signalProvider = { window ->
-                tradingEngine.analyzeOpportunity(window, symbol, modelId, InferencePriority.BACKTEST)
+                if (technical) technicalEngine.analyze(window, symbol)
+                else tradingEngine.analyzeOpportunity(window, symbol, modelId, InferencePriority.BACKTEST, includeLessons = false)
             },
             lessonProvider = { trade ->
-                feedbackLoop.analyzeTrade(trade, gateway, modelId, InferencePriority.BACKTEST).lesson
+                if (technical) TechnicalSignalEngine.technicalLesson(trade)
+                else feedbackLoop.analyzeTrade(trade, gateway, modelId, InferencePriority.BACKTEST).lesson
             },
             onProgress = onProgress,
             onTrade = onTrade,
             // نُمرّر كل الأحداث عدا Completed لأن نسخة المحرك تحمل مقارنة الأداء النهائية.
-            onEvent = { ev -> if (ev !is BacktestEvent.Completed) onEvent(ev) }
+            onEvent = { ev -> if (ev !is BacktestEvent.Completed) onEvent(ev) },
+            onCalls = onCalls
         )
         val finalResult = result.copy(comparison = feedbackLoop.comparePerformance(result.trades))
         onEvent(BacktestEvent.Completed(finalResult))
@@ -454,7 +463,8 @@ class TradingRepository(private val app: AIApplication, private val gateway: Inf
         modelId: Long,
         symbol: String,
         config: BacktestConfig = BacktestConfig(),
-        onProgress: (Int, Int, Portfolio) -> Unit = { _, _, _ -> }
+        onProgress: (Int, Int, Portfolio) -> Unit = { _, _, _ -> },
+        onCalls: (signalCalls: Int, lessonCalls: Int) -> Unit = { _, _ -> }
     ): BacktestResult {
         resetBacktestState()
         val result = backtestEngine.runBacktest(
@@ -468,7 +478,8 @@ class TradingRepository(private val app: AIApplication, private val gateway: Inf
                 onProgress(cur, total, p)
             },
             onTrade = { t -> upsertBacktestTrade(t) },
-            onEvent = { ev -> replay.record(ev) }
+            onEvent = { ev -> replay.record(ev) },
+            onCalls = onCalls
         )
         _backtestProgress.value = 1f
         _backtestResult.value = result
