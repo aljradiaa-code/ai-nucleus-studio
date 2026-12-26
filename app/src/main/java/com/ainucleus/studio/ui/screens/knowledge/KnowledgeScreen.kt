@@ -37,7 +37,11 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
     val stats by vm.knowledgeStats.collectAsState()
     val hits by vm.retrievalTest.collectAsState()
     val testing by vm.retrievalTesting.collectAsState()
+    val retInfo by vm.retrievalInfo.collectAsState()
     var testQuery by remember { mutableStateOf("") }
+    var expandedDocId by remember { mutableStateOf<Long?>(null) }
+    var expandedChunks by remember { mutableStateOf<List<com.ainucleus.studio.data.db.entity.ChunkEntity>>(emptyList()) }
+    var chunksLoading by remember { mutableStateOf(false) }
     LaunchedEffect(active?.id) {
         val id = active?.id ?: return@LaunchedEffect
         vm.knowledgeRepo.observeDocuments(id).collect { docs = it }
@@ -91,11 +95,38 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
                                 Text(d.fileName, style = MaterialTheme.typography.bodyMedium)
                                 Text("النوع: ${d.fileType} • الصفحات: ${d.pageCount} • المقاطع: ${d.totalChunks} • الحالة: ${if (d.status == "approved") "معتمد" else d.status}", style = MaterialTheme.typography.labelSmall)
                             }
+                            TextButton(onClick = {
+                                if (expandedDocId == d.id) {
+                                    expandedDocId = null; expandedChunks = emptyList()
+                                } else {
+                                    expandedDocId = d.id
+                                    chunksLoading = true
+                                    expandedChunks = emptyList()
+                                    scope.launch {
+                                        expandedChunks = vm.knowledgeRepo.getChunksOf(d.id)
+                                        chunksLoading = false
+                                    }
+                                }
+                            }) { Text(if (expandedDocId == d.id) "إخفاء" else "عرض المقاطع", style = MaterialTheme.typography.labelSmall) }
                             TextButton(onClick = { pendingDelete = d }, enabled = !indexing) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("حذف", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
                             }
+                        }
+                    }
+                }
+            }
+            if (expandedDocId != null) {
+                Spacer(Modifier.height(6.dp))
+                Text("مقاطع المستند (${expandedChunks.size}) — للتحقق البشري من النص المستخرج:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                if (chunksLoading) Text("جارٍ التحميل…", style = MaterialTheme.typography.bodySmall)
+                expandedChunks.forEach { c ->
+                    Surface(Modifier.fillMaxWidth().padding(vertical = 3.dp), tonalElevation = 1.dp) {
+                        Column(Modifier.padding(8.dp)) {
+                            Text("مقطع #${c.chunkIndex + 1} • صفحة ${c.pageNumber}" + (c.heading?.let { " • $it" } ?: "") + " • ${c.content.length} حرفاً • جودة ${"%.2f".format(c.qualityScore)}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(2.dp))
+                            Text(c.content, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -167,7 +198,13 @@ fun KnowledgeScreen(vm: AppViewModel, nav: NavHostController) {
             }
             if (testing) {
                 Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Spacer(Modifier.height(4.dp))
                 Text("جارٍ الاسترجاع…", style = MaterialTheme.typography.bodySmall)
+            }
+            retInfo?.let { (ms, dense) ->
+                Spacer(Modifier.height(4.dp))
+                Text("زمن الاسترجاع: $ms ms • الطريقة: " + if (dense) "معجمي BM25 + تمثيلات دلالية" else "معجمي BM25 فقط (سريع، بلا تضمين)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             hits?.let { list ->
                 Spacer(Modifier.height(8.dp))

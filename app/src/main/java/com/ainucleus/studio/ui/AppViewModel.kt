@@ -34,7 +34,26 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class ChatMessage(val role: String, val content: String, val ts: Long = System.currentTimeMillis(), val usedRag: Boolean = false)
+data class ChatMessage(
+    val role: String,
+    val content: String,
+    val ts: Long = System.currentTimeMillis(),
+    val usedRag: Boolean = false,
+    val sources: List<RagService.Source> = emptyList(),
+    val sourceScores: List<Float> = emptyList(),
+    val grounding: Float? = null,
+    val elapsedMs: Long = 0L,
+    val literal: Boolean = false,
+    val cancelled: Boolean = false
+)
+
+/** حالة المعلم الخارجي للعرض في بطاقة ثابتة (اختبار الاتصال/توليد/جلب معرفة). */
+data class TeacherUiState(
+    val busy: Boolean = false,
+    val progress: Float? = null,
+    val message: String? = null,
+    val ok: Boolean? = null
+)
 
 class AppViewModel(private val app: AIApplication) : ViewModel() {
     private val container = app.container
@@ -297,6 +316,163 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         subSpecializations = listOf("الذهب XAUUSD", "إدارة المخاطر", "Heikin Ashi", "التحليل الفني")
     )
 
+    // ===== المعلم الخارجي: حالة ثابتة للواجهة + عمليات غير محجوزة في الشاشة =====
+    private val _teacherUi = MutableStateFlow(TeacherUiState())
+    val teacherUi: StateFlow<TeacherUiState> = _teacherUi.asStateFlow()
+
+    /** التخصص المحفوظ إن وُجد وإلا ملف التداول الافتراضي المرتبط بالنموذج. */
+    private fun teacherProfile(model: ModelEntity): SpecializationProfile =
+        _specialization.value ?: tradingProfile(model)
+
+    fun clearTeacherUi() {
+        if (!_teacherUi.value.busy) _teacherUi.value = TeacherUiState()
+    }
+
+    fun resetTeacherRequests() {
+        teacherService.resetRequestCount()
+        _teacherUi.value = _teacherUi.value.copy(message = "صُفّر عدّاد طلبات المعلم", ok = true)
+    }
+
+    fun testTeacherConnection() {
+        if (_teacherUi.value.busy) return
+        _teacherUi.value = TeacherUiState(busy = true, progress = 0f, message = "جارٍ اختبار اتصال المعلم…")
+        viewModelScope.launch {
+            try {
+                val r = teacherService.testConnection()
+                _teacherUi.value = r.fold(
+                    onSuccess = { s ->
+                        val shown = s.take(80).trim().ifBlank { "تم الاتصال" }
+                        TeacherUiState(message = "متصل ✓: $shown", ok = true)
+                    },
+                    onFailure = { e ->
+                        TeacherUiState(message = "فشل الاتصال: ${com.ainucleus.studio.data.teacher.TeacherErrorMessages.describe(e)}", ok = false)
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                _teacherUi.value = TeacherUiState(
+                    message = "فشل الاتصال: ${com.ainucleus.studio.data.teacher.TeacherErrorMessages.describe(e)}",
+                    ok = false
+                )
+            }
+        }
+    }
+
+    /** توليد أمثلة عبر المعلم ببوابة جودة ثم حفظها في Dataset وتقرير تدقيقها العلمي. */
+    fun generateTeacherDataset(
+        model: ModelEntity,
+        topic: String,
+        subTopics: List<String>,
+        count: Int,
+        category: String,
+        datasetName: String
+    ) {
+        if (topic.isBlank()) {
+            _teacherUi.value = TeacherUiState(message = "اكتب الموضوع أولاً.", ok = false)
+            return
+        }
+        if (_teacherUi.value.busy) return
+        _teacherUi.value = TeacherUiState(busy = true, progress = 0f, message = "جارٍ تجهيز طلب المعلم…")
+        viewModelScope.launch {
+            try {
+                val profile = teacherProfile(model)
+                val examples = teacherService.generateExamples(
+                    topic = topic,
+                    subTopics = subTopics,
+                    count = count.coerceIn(1, 100),
+                    category = category.ifBlank { "عام" },
+                    profile = profile
+                ) { done, total, accepted, rejected ->
+                    _teacherUi.value = TeacherUiState(
+                        busy = true,
+                        progress = if (total > 0) done.toFloat() / total else null,
+                        message = "توليد أمثلة المعلم: $done/$total (مقبول $accepted — مرفوض $rejected)"
+                    )
+                }
+                _teacherUi.value = TeacherUiState(busy = true, progress = 0.95f, message = "حفظ الأمثلة وتدقيق التقسيم العلمي…")
+                val name = datasetName.ifBlank { "مجموعة المعلم ${topic.take(30)}" }
+                val dsId = teacherService.saveDataset(model.id, name, topic, examples)
+                val audit = trainingRepo.auditDataset(dsId)
+                val avg = examples.map { it.qualityScore }.average().let { if (it.isNaN()) 0.0 else it }
+                val auditNote = if (audit.ok) "التدقيق العلمي ✓ (train ${audit.trainCount} / val ${audit.valCount})"
+                else "⚠ التدقيق العلمي: ${audit.issues.joinToString("؛ ")} — لا يُسمح بالتصدير/التقييم قبل الاجتياز"
+                _teacherUi.value = TeacherUiState(
+                    busy = false,
+                    message = "تم حفظ ${examples.size} مثالاً معتمداً (متوسط الجودة ${"%.2f".format(avg)}) في مجموعة #$dsId — $auditNote",
+                    ok = audit.ok
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                _teacherUi.value = TeacherUiState(
+                    busy = false,
+                    message = "فشل التوليد: ${com.ainucleus.studio.data.teacher.TeacherErrorMessages.describe(e)}",
+                    ok = false
+                )
+            }
+        }
+    }
+
+    /** جلب معرفة من المعلم وتخزينها وفهرستها محلياً (وفق التخصص المحفوظ). */
+    fun fetchTeacherKnowledge(model: ModelEntity, topic: String, count: Int) {
+        if (topic.isBlank()) {
+            _teacherUi.value = TeacherUiState(message = "اكتب موضوع المعرفة أولاً.", ok = false)
+            return
+        }
+        if (_teacherUi.value.busy) return
+        _teacherUi.value = TeacherUiState(busy = true, progress = 0f, message = "جارٍ جلب المعرفة من المعلم…")
+        viewModelScope.launch {
+            try {
+                val profile = teacherProfile(model)
+                val r = teacherService.fetchKnowledge(model.id, topic, count, profile)
+                r.fold(
+                    onSuccess = { n ->
+                        if (n <= 0) {
+                            _teacherUi.value = TeacherUiState(
+                                busy = false,
+                                message = "لم يُرجع المعلم فقرات معرفية صالحة (0). جرّب موضوعاً أوضح أو أعد المحاولة.",
+                                ok = false
+                            )
+                            return@fold
+                        }
+                        var msg = "خُزّنت $n وحدة معرفية في قاعدة المعرفة المحلية."
+                        if (inference.isLoaded) {
+                            val p = ragService.indexAll(model.id) { pr ->
+                                _teacherUi.value = TeacherUiState(
+                                    busy = true,
+                                    progress = if (pr.total > 0) pr.done.toFloat() / pr.total else null,
+                                    message = "فهرسة ذاكرة النموذج: ${pr.done}/${if (pr.total > 0) pr.total else "…"}"
+                                )
+                            }
+                            msg += " وفُهرست ${p.done} من ${p.total} مقطعاً" +
+                                if (p.failed > 0) " (فشل ${p.failed})." else "."
+                        } else {
+                            msg += " حمّل النموذج ثم ابنِ الفهرس من صفحة المعرفة."
+                        }
+                        loadKnowledgeStats(model.id)
+                        _teacherUi.value = TeacherUiState(busy = false, message = msg, ok = true)
+                    },
+                    onFailure = { e ->
+                        _teacherUi.value = TeacherUiState(
+                            busy = false,
+                            message = "فشل جلب المعرفة: ${com.ainucleus.studio.data.teacher.TeacherErrorMessages.describe(e)}",
+                            ok = false
+                        )
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                _teacherUi.value = TeacherUiState(
+                    busy = false,
+                    message = "فشل جلب المعرفة: ${com.ainucleus.studio.data.teacher.TeacherErrorMessages.describe(e)}",
+                    ok = false
+                )
+            }
+        }
+    }
+
     // ===== مسار التعلّم المغلق (LearningPipeline) =====
 
     fun startLearningPipeline(profile: SpecializationProfile, config: PipelineConfig): JobStartResult {
@@ -449,6 +625,10 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
 
+    /** النص الجزئي أثناء البث التدريجي للرد الحالي. */
+    private val _chatPartial = MutableStateFlow("")
+    val chatPartial: StateFlow<String> = _chatPartial.asStateFlow()
+
     /** مشتقة من JobManager: لا توجد حالة توليد محلية منفصلة. */
     val isGenerating: StateFlow<Boolean> = jobManager.jobs
         .map { map -> map.values.any { it.kind == JobKind.CHAT_GENERATION && it.isActive } }
@@ -538,8 +718,22 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
      */
     fun sendChat(message: String, useRag: Boolean) {
         if (message.isBlank()) return
+        _chatPartial.value = ""
         jobManager.start(JobKind.CHAT_GENERATION, "جارٍ تجهيز الرد…") {
-            _chatMessages.value = _chatMessages.value + ChatMessage("user", message, System.currentTimeMillis())
+            val startedAt = System.currentTimeMillis()
+            _chatMessages.value = _chatMessages.value + ChatMessage("user", message, startedAt)
+            val allowTokens = java.util.concurrent.atomic.AtomicBoolean(true)
+            var lastProgressUpdate = 0L
+            val onToken: (String) -> Unit = { piece ->
+                if (allowTokens.get() && piece.isNotEmpty()) {
+                    _chatPartial.value = _chatPartial.value + piece
+                    val now = System.currentTimeMillis()
+                    if (now - lastProgressUpdate >= 150) {
+                        lastProgressUpdate = now
+                        update(message = "جارٍ توليد الرد… ${_chatPartial.value.length} حرفاً")
+                    }
+                }
+            }
             try {
                 val model = modelRepo.getActive()
                     ?: throw IllegalStateException("لا يوجد نموذج نشط. فعّل نموذجاً من ساحة النموذج أولاً.")
@@ -573,35 +767,67 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
                 }
 
                 update(message = "جارٍ توليد الرد…")
-                // التوليد — بمحادثة منظمة (قالب ChatML من GGUF) مع سجل الرسائل
+                val profile = _specialization.value ?: tradingProfile(model)
+                // سجل المحادثة ينتهي برسالة المستخدم الحالية — نستبعدها من السجل ونأخذ آخر 6 أدوار
+                val history = _chatMessages.value.dropLast(1).filter { it.role == "user" || it.role == "assistant" }
+                    .takeLast(6).map { (if (it.role == "assistant") "assistant" else "user") to it.content }
                 val result = if (useRag) {
-                    ragService.answerWithSources(model.id, message)
+                    ragService.answerWithSources(model.id, message, history = history, profile = profile, onToken = onToken)
                 } else {
-                    // سجل المحادثة ينتهي برسالة المستخدم الحالية (أضيفت أعلاه) — نأخذ آخر 7 أدوار
-                    val msgs = _chatMessages.value.takeLast(7)
-                        .map { (if (it.role == "assistant") "assistant" else "user") to it.content }
+                    val msgs = listOf("system" to RagService.buildSystemPrompt(profile)) + history + ("user" to message)
                     val ans = inference.chat(
                         msgs,
-                        maxTokens = 256,
+                        maxTokens = RagService.ANSWER_MAX_TOKENS,
                         temperature = settings.temperature,
-                        priority = InferencePriority.CHAT
+                        priority = InferencePriority.CHAT,
+                        onToken = onToken
                     )
                     RagService.AnswerWithSources(ans, emptyList(), false)
                 }
-                val sourceText = if (result.sources.isNotEmpty()) "\n\nالمصادر:\n" + result.sources.joinToString("\n") { "• ${it.documentName} — صفحة ${it.pageNumber}" } else ""
-                _chatMessages.value = _chatMessages.value + ChatMessage("assistant", result.answer + sourceText, System.currentTimeMillis(), result.usedRag)
-                "تم توليد الرد (${result.answer.length} حرف)"
+                val elapsed = System.currentTimeMillis() - startedAt
+                allowTokens.set(false)
+                _chatMessages.value = _chatMessages.value + ChatMessage(
+                    role = "assistant",
+                    content = result.answer,
+                    ts = System.currentTimeMillis(),
+                    usedRag = result.usedRag,
+                    sources = result.sources,
+                    sourceScores = result.sourceScores,
+                    grounding = result.grounding,
+                    elapsedMs = elapsed,
+                    literal = result.literal
+                )
+                _chatPartial.value = ""
+                "تم توليد الرد (${result.answer.length} حرفاً في ${elapsed / 1000.0} ث)"
             } catch (ce: CancellationException) {
-                _chatMessages.value = _chatMessages.value + ChatMessage("assistant", "أُلغيت العملية", System.currentTimeMillis())
+                allowTokens.set(false)
+                val partial = _chatPartial.value
+                val elapsed = System.currentTimeMillis() - startedAt
+                _chatPartial.value = ""
+                val body = if (partial.isNotBlank()) "$partial\n\n⏹ أُوقف التوليد عند طلبك" else "⏹ أُوقف التوليد عند طلبك"
+                _chatMessages.value = _chatMessages.value + ChatMessage("assistant", body, System.currentTimeMillis(), useRag, elapsedMs = elapsed, cancelled = true)
                 throw ce
             } catch (e: Throwable) {
-                _chatMessages.value = _chatMessages.value + ChatMessage("assistant", "خطأ: ${e.message}", System.currentTimeMillis())
+                allowTokens.set(false)
+                val elapsed = System.currentTimeMillis() - startedAt
+                val partial = _chatPartial.value
+                _chatPartial.value = ""
+                val body = if (partial.isNotBlank()) "$partial\n\nخطأ: ${e.message}" else "خطأ: ${e.message}"
+                _chatMessages.value = _chatMessages.value + ChatMessage("assistant", body, System.currentTimeMillis(), useRag, elapsedMs = elapsed)
                 throw e
+            } finally {
+                allowTokens.set(false)
             }
         }
     }
 
-    fun clearChat() { _chatMessages.value = emptyList() }
+    /** يوقف توليد الرد الجاري فوراً (طلب إيقاف أصلي + إلغاء المهمة). */
+    fun stopChat(): Boolean {
+        inference.requestStop()
+        return jobManager.cancelActive(JobKind.CHAT_GENERATION)
+    }
+
+    fun clearChat() { _chatMessages.value = emptyList(); _chatPartial.value = "" }
 
     /**
      * فحص الذاكرة المتاحة قبل تحميل النموذج — يمنع قتل العملية بواسطة النظام
@@ -682,6 +908,10 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     private val _retrievalTesting = MutableStateFlow(false)
     val retrievalTesting: StateFlow<Boolean> = _retrievalTesting.asStateFlow()
 
+    /** معلومات آخر استرجاع: (الزمن بالمللي ثانية، هل استُخدم التضمين الدلالي). */
+    private val _retrievalInfo = MutableStateFlow<Pair<Long, Boolean>?>(null)
+    val retrievalInfo: StateFlow<Pair<Long, Boolean>?> = _retrievalInfo.asStateFlow()
+
     /**
      * اختبار الاسترجاع: يجيب على «ماذا يعرف النموذج فعلياً؟»
      * يعرض المقاطع التي سيُدمجها في برومبت المحادثة لهذا السؤال بالضبط،
@@ -692,6 +922,7 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
         _retrievalTesting.value = true
         try {
             val r = ragService.retrieve(modelId, query)
+            _retrievalInfo.value = r.elapsedMs to r.denseUsed
             _retrievalTest.value = r.chunks.mapIndexed { i, c ->
                 val doc = app.database.knowledgeDao().getDocument(c.documentId)
                 RetrievalHit(
@@ -699,7 +930,7 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
                     page = c.pageNumber,
                     heading = c.heading,
                     score = r.scores.getOrElse(i) { 0f },
-                    snippet = c.content.take(220),
+                    snippet = c.content,
                     hasEmbedding = !c.embedding.isNullOrBlank()
                 )
             }
@@ -707,6 +938,7 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
             throw ce
         } catch (e: Throwable) {
             _retrievalTest.value = emptyList()
+            _retrievalInfo.value = null
         } finally {
             _retrievalTesting.value = false
         }
@@ -715,16 +947,18 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
     /** استيراد مستند ثم فهرسته فوراً — التعلم المحلي من الملفات */
     fun importAndIndex(model: ModelEntity, uri: Uri, fileName: String, onDone: (String) -> Unit) = viewModelScope.launch {
         try {
-            val docId = knowledgeRepo.importDocument(model.id, uri, fileName)
-            val chunks = knowledgeRepo.getChunks(model.id).size
-            var msg = "تم استيراد $fileName\nالمقاطع: $chunks"
-            if (inference.isLoaded) {
+            val imported = knowledgeRepo.importDocument(model.id, uri, fileName)
+            var msg = "تم استيراد $fileName\nالصفحات: ${imported.pages} • المقاطع: ${imported.chunks}"
+            if (imported.warning != null) msg += "\n⚠ ${imported.warning}"
+            if (inference.isLoaded && settings.ragDenseEnabled) {
                 val p = ragService.indexAll(model.id) { pr -> _ragIndexProgress.value = pr }
-                msg += "\nفُهرست ${p.done} مقطعاً في ذاكرة النموذج" + if (p.failed > 0) " (فشل ${p.failed})" else ""
+                msg += "\nفُهرست ${p.done} مقطعاً بتمثيلات دلالية" + if (p.failed > 0) " (فشل ${p.failed})" else ""
+            } else if (!inference.isLoaded) {
+                msg += "\nالاسترجاع المعجمي جاهز فوراً. حمّل النموذج ثم اضغط «بناء فهرس المعرفة» لإضافة التمثيلات الدلالية اختيارياً"
             } else {
-                msg += "\nحمّل النموذج ثم اضغط «بناء فهرس المعرفة» لتغذية النموذج بها"
+                msg += "\nالاسترجاع المعجمي (BM25) جاهز فوراً — التمثيلات الدلالية اختيارية من الإعدادات"
             }
-            evolutionRepo.log(model.id, "knowledge_index", "تغذية معرفية محلية", "$fileName → $chunks مقطعاً")
+            evolutionRepo.log(model.id, "knowledge_index", "تغذية معرفية محلية", "$fileName → ${imported.chunks} مقطعاً" + (imported.warning?.let { " — $it" } ?: ""))
             loadKnowledgeStats(model.id)
             onDone(msg)
         } catch (ce: CancellationException) {
@@ -761,33 +995,107 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
 
     // ===== الباكتيست عبر JobManager =====
 
+    /** يبني إعدادات الباكتيست وفق الوضع: تقني فوري بلا LLM، أو LLM بسقف استدعاءات وفصل عن ذاكرة المحفظة. */
+    private fun backtestConfig(mode: BacktestMode, maxLlmCalls: Int): BacktestConfig =
+        if (mode == BacktestMode.TECHNICAL) {
+            BacktestConfig(
+                mode = BacktestMode.TECHNICAL,
+                analysisInterval = 1,
+                maxCandlesPerTimeframe = 100,
+                warmupBars = 30,
+                minBars = 25,
+                eventCooldown = 3,
+                maxSignalCalls = 0,
+                maxLessonCalls = 0
+            )
+        } else {
+            BacktestConfig(
+                mode = BacktestMode.LLM,
+                analysisInterval = 30,
+                maxCandlesPerTimeframe = 50,
+                warmupBars = 20,
+                minBars = 10,
+                maxSignalCalls = maxLlmCalls.coerceIn(1, 200),
+                maxLessonCalls = (maxLlmCalls / 2).coerceAtLeast(1),
+                eventCooldown = 10
+            )
+        }
+
+    /** تقدير تقريبي لعدد الشموع المُقيَّمة واستدعاءات LLM قبل البدء (للعرض للمستخدم). */
+    fun estimateBacktest(mode: BacktestMode, maxLlmCalls: Int, candlesByTimeframe: Map<Timeframe, List<Candle>>): Pair<Int, Int> {
+        val cfg = backtestConfig(mode, maxLlmCalls)
+        val exec = Timeframe.values().firstOrNull { !candlesByTimeframe[it].isNullOrEmpty() }
+            ?.let { candlesByTimeframe[it] }.orEmpty()
+        if (exec.size < 2) return 0 to 0
+        val n = exec.size
+        val start = if (n > cfg.maxCandlesPerTimeframe) cfg.maxCandlesPerTimeframe else cfg.warmupBars.coerceAtMost(n - 1)
+        val evaluated = (n - 1 - start).coerceAtLeast(0)
+        val rawCalls = 1 + evaluated / cfg.analysisInterval.coerceAtLeast(1)
+        val calls = if (cfg.maxSignalCalls > 0) rawCalls.coerceAtMost(cfg.maxSignalCalls) else rawCalls
+        return evaluated to calls
+    }
+
     private suspend fun runBacktestJob(
         ctx: JobManager.JobContext,
         candlesByTimeframe: Map<Timeframe, List<Candle>>,
         modelId: Long,
-        symbol: String
+        symbol: String,
+        mode: BacktestMode = BacktestMode.TECHNICAL,
+        maxLlmCalls: Int = 20
     ): String {
         tradingRepo.resetBacktestState()
-        if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج.")
-        if (candlesByTimeframe.isEmpty()) throw IllegalArgumentException("لا توجد شموع لتشغيل الباكتيست. ارفع ملفات CSV أولاً.")
-        ctx.update(progress = 0f, message = "بدء الباكتيست…")
-        val result = tradingRepo.startBacktest(candlesByTimeframe, modelId, symbol) { cur, total, _ ->
-            ctx.update(
-                progress = if (total > 0) cur.toFloat() / total else null,
-                message = "تحليل الشموع: $cur/$total"
-            )
+        val technical = mode == BacktestMode.TECHNICAL
+        val config = backtestConfig(mode, maxLlmCalls)
+        if (!technical && !inference.isLoaded) {
+            throw IllegalStateException("وضع LLM يتطلب تحميل النموذج أولاً من ساحة النموذج، أو اختر «تقني سريع» الذي لا يحتاج LLM.")
         }
+        if (candlesByTimeframe.isEmpty()) throw IllegalArgumentException("لا توجد شموع لتشغيل الباكتيست. ارفع ملفات CSV أولاً.")
+        ctx.update(
+            progress = 0f,
+            message = if (technical) "بدء الباكتيست التقني السريع (بلا LLM)…"
+            else "بدء الباكتيست بالـ LLM (سقف ${config.maxSignalCalls} استدعاء)…"
+        )
+        val startedAt = System.currentTimeMillis()
+        var signalCalls = 0
+        val result = tradingRepo.startBacktest(
+            candlesByTimeframe = candlesByTimeframe,
+            modelId = modelId,
+            symbol = symbol,
+            config = config,
+            onProgress = { cur, total, _ ->
+                val pct = if (total > 0) cur.toFloat() / total else 0f
+                val elapsed = (System.currentTimeMillis() - startedAt) / 1000L
+                val msg = if (technical) {
+                    "تحليل تقني سريع: $cur/$total شمعة (${(pct.coerceIn(0f, 1f) * 100).toInt()}%) — ${elapsed}ث"
+                } else {
+                    val calls = signalCalls
+                    val left = (config.maxSignalCalls - calls).coerceAtLeast(0)
+                    val estTotalSec = if (pct > 0.03f) (elapsed / pct) else left * 25f
+                    val remSec = (estTotalSec * (1f - pct)).coerceAtLeast(0f).toLong()
+                    "LLM: $calls/${config.maxSignalCalls} استدعاء — شموع $cur/$total — متبقٍ ~${remSec / 60}د ${remSec % 60}ث"
+                }
+                ctx.update(progress = if (total > 0) cur.toFloat() / total else null, message = msg)
+            },
+            onCalls = { s, _ -> signalCalls = s }
+        )
+        val elapsedSec = (System.currentTimeMillis() - startedAt) / 1000L
         val failuresNote = if (result.failedAnalyses > 0) " — فشل تحليل ${result.failedAnalyses}" else ""
-        return "اكتمل الباكتيست: ${result.totalTrades} صفقة — PnL ${"%.2f".format(result.totalPnl)} — الرصيد ${"%.2f".format(result.finalBalance)}$failuresNote"
+        return "اكتمل الباكتيست (${if (technical) "تقني سريع" else "LLM"}) في ${elapsedSec}ث: ${result.totalTrades} صفقة — PnL ${"%.2f".format(result.totalPnl)} — الرصيد ${"%.2f".format(result.finalBalance)} — استدعاءات ${result.signalCalls}$failuresNote"
     }
 
     /** يقرأ ملفات CSV داخل المهمة ثم يشغّل الباكتيست — كل شيء قابل للإلغاء والتقدم. */
-    fun startBacktestFromUris(uris: Map<Timeframe, Uri>, modelId: Long, symbol: String): JobStartResult {
+    fun startBacktestFromUris(
+        uris: Map<Timeframe, Uri>,
+        modelId: Long,
+        symbol: String,
+        mode: BacktestMode = BacktestMode.TECHNICAL,
+        maxLlmCalls: Int = 20
+    ): JobStartResult {
         val active = jobManager.activeJob(JobKind.BACKTEST)
         if (active != null) return JobStartResult.AlreadyActive(active)
         return jobManager.start(JobKind.BACKTEST, "جارٍ قراءة ملفات CSV…") {
             tradingRepo.resetBacktestState()
-            if (!inference.isLoaded) throw IllegalStateException("حمّل النموذج أولاً من ساحة النموذج.")
+            if (mode == BacktestMode.LLM && !inference.isLoaded) throw IllegalStateException("وضع LLM يتطلب تحميل النموذج أولاً، أو اختر «تقني سريع».")
             if (uris.isEmpty()) throw IllegalArgumentException("ارفع ملفات CSV أولاً.")
             update(progress = 0f, message = "جارٍ قراءة ملفات CSV…")
             val reader = CsvReader()
@@ -810,16 +1118,22 @@ class AppViewModel(private val app: AIApplication) : ViewModel() {
                 throw IllegalArgumentException("تعذّر قراءة ملفات CSV:\n" + failures.joinToString("\n"))
             }
             if (candles.isEmpty()) throw IllegalArgumentException("تعذّر قراءة أي شموع من الملفات المرفوعة. تأكد من بنية CSV.")
-            runBacktestJob(this, candles, modelId, symbol)
+            runBacktestJob(this, candles, modelId, symbol, mode, maxLlmCalls)
         }
     }
 
     /** نسخة مباشرة تستقبل الشموع جاهزة (للاختبارات أو الاستدعاء البرمجي). */
-    fun startBacktest(candles: Map<Timeframe, List<Candle>>, modelId: Long, symbol: String): JobStartResult {
+    fun startBacktest(
+        candles: Map<Timeframe, List<Candle>>,
+        modelId: Long,
+        symbol: String,
+        mode: BacktestMode = BacktestMode.TECHNICAL,
+        maxLlmCalls: Int = 20
+    ): JobStartResult {
         val active = jobManager.activeJob(JobKind.BACKTEST)
         if (active != null) return JobStartResult.AlreadyActive(active)
         return jobManager.start(JobKind.BACKTEST, "بدء الباكتيست…") {
-            runBacktestJob(this, candles, modelId, symbol)
+            runBacktestJob(this, candles, modelId, symbol, mode, maxLlmCalls)
         }
     }
 
