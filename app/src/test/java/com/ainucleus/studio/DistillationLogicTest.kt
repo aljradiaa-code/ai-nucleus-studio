@@ -16,6 +16,12 @@ class DistillationLogicTest {
         assertTrue(ArabicText.normalize("XAU/USD").contains("usd"))
     }
 
+    @Test fun arabicNormalizationSeparatesLatinTermsFromAttachedPrefix() {
+        assertEquals("و choch", ArabicText.normalize("وCHoCH"))
+        assertTrue(ArabicText.tokens("ما الفرق بين BOS وCHoCH؟").contains("choch"))
+        assertTrue(ArabicText.tokens("ما الفرق بين BOS وCHoCH؟").contains("bos"))
+    }
+
     @Test fun tokenF1AndJaccardBehaveSanely() {
         val ref = "مؤشر RSI يقيس زخم السعر"
         assertEquals(1f, ArabicText.tokenF1(ref, ref), 0.001f)

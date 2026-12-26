@@ -25,6 +25,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
     var temp by remember { mutableStateOf(vm.settings.temperature.toString()) }
     var topK by remember { mutableStateOf(vm.settings.ragTopK.toString()) }
     var ragOn by remember { mutableStateOf(vm.settings.ragEnabled) }
+    var ragDense by remember { mutableStateOf(vm.settings.ragDenseEnabled) }
     var gate by remember { mutableStateOf(vm.settings.minAccuracyGate.toString()) }
     var twelveDataKey by remember { mutableStateOf(vm.settings.twelveDataApiKey) }
     var dataProvider by remember { mutableStateOf(vm.settings.dataProvider) }
@@ -41,6 +42,14 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
         Spacer(Modifier.height(8.dp))
         SectionCard(title = "إعدادات RAG") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("تفعيل RAG"); Switch(ragOn, { ragOn = it; vm.settings.ragEnabled = it }) }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("الاسترجاع الدلالي (تضمينات)", style = MaterialTheme.typography.bodyMedium)
+                    Text("معطّل افتراضياً: الاسترجاع المعجمي BM25 سريع ولا يحتاج تضميناً بطيئاً", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                }
+                Switch(ragDense, { ragDense = it; vm.settings.ragDenseEnabled = it })
+            }
             Spacer(Modifier.height(4.dp)); OutlinedTextField(topK, { topK = it; topK.toIntOrNull()?.let { v -> vm.settings.ragTopK = v } }, label = { Text("عدد المصادر (K)") }, modifier = Modifier.fillMaxWidth())
         }
         Spacer(Modifier.height(8.dp))
