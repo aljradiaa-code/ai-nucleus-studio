@@ -34,6 +34,10 @@ class SettingsRepository(context: Context) {
     var ragEnabled: Boolean
         get() = prefs.getBoolean(KEY_RAG_ON, true)
         set(v) { prefs.edit().putBoolean(KEY_RAG_ON, v).apply() }
+    /** التمثيلات الدلالية في الاسترجاع (افتراضياً false: استرجاع معجمي BM25 سريع أولاً). */
+    var ragDenseEnabled: Boolean
+        get() = prefs.getBoolean(KEY_RAG_DENSE, false)
+        set(v) { prefs.edit().putBoolean(KEY_RAG_DENSE, v).apply() }
     var minAccuracyGate: Float
         get() = prefs.getFloat(KEY_GATE, 0.75f)
         set(v) { prefs.edit().putFloat(KEY_GATE, v.coerceIn(0f, 1f)).apply() }
@@ -90,7 +94,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_TEACHER_URL = "teacher_url"; private const val KEY_TEACHER_KEY = "teacher_key"
         private const val KEY_TEACHER_MODEL = "teacher_model"; private const val KEY_CTX_LEN = "ctx_len"
         private const val KEY_THREADS = "threads"; private const val KEY_TEMP = "temp"
-        private const val KEY_RAG_K = "rag_k"; private const val KEY_RAG_ON = "rag_on"; private const val KEY_GATE = "gate"
+        private const val KEY_RAG_K = "rag_k"; private const val KEY_RAG_ON = "rag_on"; private const val KEY_RAG_DENSE = "rag_dense"; private const val KEY_GATE = "gate"
         private const val KEY_TWELVEDATA_KEY = "twelvedata_key"
         private const val KEY_DATA_PROVIDER = "data_provider"
         private const val KEY_TRADING_SYMBOL = "trading_symbol"

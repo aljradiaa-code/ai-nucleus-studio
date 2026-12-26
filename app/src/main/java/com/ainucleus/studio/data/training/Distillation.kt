@@ -18,6 +18,8 @@ object ArabicText {
     private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
     private val ALEF = Regex("[أإآٱ]")
     private val MULTI_SPACE = Regex("\\s+")
+    /** يفصل حدّ الكتابة العربية/اللاتينية داخل الرمز نفسه: "وCHoCH" → "و choch" ليصبح choch رمزاً مستقلاً. */
+    private val SCRIPT_BOUNDARY = Regex("(?<=[\\u0600-\\u06FF])(?=[A-Za-z])|(?<=[A-Za-z])(?=[\\u0600-\\u06FF])")
 
     // كلمات وقف عربية وإنجليزية (بصيغتها المطبَّعة وبصيغتها الأصلية)
     private val STOPWORDS: Set<String> = setOf(
@@ -36,6 +38,7 @@ object ArabicText {
         s = DIACRITICS.replace(s, "")
         s = ALEF.replace(s, "ا")
         s = s.replace('ى', 'ي').replace('ة', 'ه').replace('ؤ', 'و').replace('ئ', 'ي').replace("ء", "")
+        s = SCRIPT_BOUNDARY.replace(s, " ")
         s = NON_WORD.replace(s, " ").trim()
         return MULTI_SPACE.replace(s, " ")
     }
@@ -347,8 +350,15 @@ object DistillPrompts {
 $chunkText
 """.trimIndent()
 
-    fun topicExamples(topic: String, count: Int, profile: SpecializationProfile, category: String): String = """
+    fun topicExamples(
+        topic: String,
+        count: Int,
+        profile: SpecializationProfile,
+        category: String,
+        subTopics: List<String> = emptyList()
+    ): String = """
 أنت معلّم خبير في ${profile.domain}. ولّد $count مثالاً تعليمياً (سؤال وجواب) حول الموضوع التالي: "$topic".
+${if (subTopics.isNotEmpty()) "- غطِّ التخصصات الفرعية التالية عند الملاءمة: ${subTopics.joinToString("، ")}." else ""}
 
 القواعد:
 - أسئلة متنوعة ومباشرة وقابلة للتطبيق (تعريف، كيف، متى، أخطاء شائعة، مقارنة).

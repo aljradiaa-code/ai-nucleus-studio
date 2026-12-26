@@ -30,4 +30,22 @@ class ChunkerTest {
         val chunks = chunker.chunk(pages, 1, 1)
         assertTrue(chunks.all { it.qualityScore in 0f..1f })
     }
+    @Test fun chunksRespectCharacterBudgetAndKeepQaTogether() {
+        val text = (1..12).joinToString("\n") { i ->
+            "س$i: ما هو المفهوم رقم $i في تداول الذهب؟\nجواب المفهوم رقم $i هو شرح مختصر وعملي لتحليل السوق واتجاهه.".replace("س$i", "${i}) س$i")
+        }
+        val chunker = SemanticChunker()
+        val chunks = chunker.chunk(listOf(TextExtractor.Page(text, 1, "فصل")), 1, 1)
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.content.length <= 600 })
+        assertTrue(chunks.all { it.content.length >= 80 })
+    }
+    @Test fun sanitizePdfTextNormalizesArabicForms() {
+        // م(أولي FEE3) ر(نهائي FEAE) ح(نهائي FEA2) ب(وسطي FE92) ا(معزول FE8D) = «مرحبا»
+        val presentation = "\uFEE3\uFEAE\uFEA2\uFE92\uFE8D"
+        assertEquals("مرحبا", TextExtractor.sanitizeExtractedText(presentation))
+        // يُبقي فقرة واحدة بين الأسطر (سطران فارغان فأكثر → سطر فارغ واحد) ويزيل محارف الاتجاه والمسافات الزائدة
+        assertEquals("سطر أول\n\nسطر ثاني", TextExtractor.sanitizeExtractedText("  سطر أول  \r\n\r\n\r\n سطر ثاني \u200F "))
+        assertEquals("سطر أول\nسطر ثاني", TextExtractor.sanitizeExtractedText("سطر أول\r\nسطر ثاني"))
+    }
 }

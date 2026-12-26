@@ -4,7 +4,9 @@ import android.util.Log
 import com.ainucleus.studio.AIApplication
 import com.ainucleus.studio.data.db.entity.ChunkEntity
 import com.ainucleus.studio.data.settings.SettingsRepository
+import com.ainucleus.studio.data.settings.SpecializationProfile
 import com.ainucleus.studio.data.training.ArabicText
+import com.ainucleus.studio.data.training.QualityGate
 import com.ainucleus.studio.core.inference.InferenceGateway
 import com.ainucleus.studio.core.inference.InferencePriority
 import kotlinx.coroutines.CancellationException
@@ -12,16 +14,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * RAG v3: استرجاع هجين (تمثيلات دلالية + تغطية معجمية) + إعادة ترتيب MMR للتنويع
- * + قياس جودة الاسترجاع (Recall@K / MRR) + برومبت مصادر مرقّمة.
+ * RAG v4: استرجاع معجمي BM25 سريع أولاً (بدون تضمين بطيء) مع تمثيلات دلالية اختيارية
+ * (إعداد ragDenseEnabled، افتراضياً معطّل) وكاش لتضمينات الاستعلام + MMR للتنويع
+ * + سياق موسّع (1400 حرف/مصدر، 3000 إجمالاً) + اقتباس حرفي عند تطابق السؤال
+ * + درجة ارتكاز ورفض الإجابات غير المدعومة + دعم سجل المحادثة وملف التخصص والبث.
  */
 class RagService(private val app: AIApplication, private val gateway: InferenceGateway, private val settings: SettingsRepository) {
-    data class RetrievalResult(val chunks: List<ChunkEntity>, val queryEmbedding: FloatArray? = null, val scores: List<Float> = emptyList())
-    data class AnswerWithSources(val answer: String, val sources: List<Source>, val usedRag: Boolean)
+    data class RetrievalResult(
+        val chunks: List<ChunkEntity>,
+        val queryEmbedding: FloatArray? = null,
+        val scores: List<Float> = emptyList(),
+        val elapsedMs: Long = 0L,
+        val denseUsed: Boolean = false
+    )
+    data class AnswerWithSources(
+        val answer: String,
+        val sources: List<Source>,
+        val usedRag: Boolean,
+        val grounding: Float = 0f,
+        val sourceScores: List<Float> = emptyList(),
+        val literal: Boolean = false
+    )
     data class Source(val documentName: String, val pageNumber: Int, val heading: String?, val snippet: String)
     /** مصدر مُهيّأ لبناء سياق RAG المقتصد (لاختبار الدالة النقية). */
     data class ContextSource(
@@ -38,43 +57,111 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
 
     private data class Scored(val chunk: ChunkEntity, val score: Float, val tokens: Set<String>, val emb: FloatArray?)
 
+    // كاش صغير LRU لتضمينات الاستعلام — يمنع تكرار 33 ثانية لكل سؤال متكرر عند تفعيل الوضع الدلالي
+    private val queryEmbeddingCache = object : LinkedHashMap<String, FloatArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>?): Boolean = size > 32
+    }
+    private val cacheLock = Any()
+
+    private suspend fun embedQueryCached(query: String, priority: InferencePriority): FloatArray? {
+        val key = ArabicText.normalize(query)
+        synchronized(cacheLock) { queryEmbeddingCache[key]?.let { return it } }
+        val emb = try {
+            gateway.embed(query, priority)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "query embed failed: ${e.message}"); null
+        } ?: return null
+        synchronized(cacheLock) { queryEmbeddingCache[key] = emb }
+        return emb
+    }
+
+    fun clearQueryCache() { synchronized(cacheLock) { queryEmbeddingCache.clear() } }
+
     suspend fun retrieve(
         modelId: Long,
         query: String,
         topK: Int = settings.ragTopK,
         priority: InferencePriority = InferencePriority.CHAT
     ): RetrievalResult = withContext(Dispatchers.IO) {
+        val startedAt = System.currentTimeMillis()
         val k = topK.coerceIn(1, 20)
         val all = app.database.knowledgeDao().getChunks(modelId)
-        if (all.isEmpty()) return@withContext RetrievalResult(emptyList(), null)
+        if (all.isEmpty()) return@withContext RetrievalResult(emptyList(), null, elapsedMs = System.currentTimeMillis() - startedAt)
 
         ensureActive()
-        val queryEmb: FloatArray? = try {
-            if (gateway.isLoaded) gateway.embed(query, priority) else null
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.w(TAG, "query embed failed: ${e.message}"); null
-        }
-        val qTokens = ArabicText.tokens(query).toSet()
+        // الوضع الدلالي اختياري (افتراضياً معطّل): الاسترجاع المعجمي BM25 يكفي وسريع بلا تضمين 33 ثانية
+        val wantDense = settings.ragDenseEnabled && gateway.isLoaded
+        val queryEmb: FloatArray? = if (wantDense) embedQueryCached(query, priority) else null
+        val qTokenList = ArabicText.tokens(query)
+        val qTokens = qTokenList.toSet()
         val qNorm = ArabicText.normalize(query)
 
-        val scored = all.map { c ->
+        // تجهيز رموز كل مقطع وإحصاءات BM25 (df / متوسط الطول)
+        val prepared = all.map { c ->
+            val fullText = if (c.heading.isNullOrBlank()) c.content else c.heading + " " + c.content
+            val toks = ArabicText.tokens(fullText)
+            val tf = HashMap<String, Int>()
+            for (t in toks) tf[t] = (tf[t] ?: 0) + 1
+            Triple(c, toks, tf)
+        }
+        val n = prepared.size.coerceAtLeast(1)
+        val avgDl = (prepared.sumOf { it.second.size }.toFloat() / n).coerceAtLeast(1f)
+        val df = HashMap<String, Int>()
+        for ((_, toks, _) in prepared) {
+            if (toks.isEmpty()) continue
+            val set = toks.toSet()
+            for (qt in qTokens) if (qt in set) df[qt] = (df[qt] ?: 0) + 1
+        }
+        val idf = HashMap<String, Float>()
+        var maxLex = 0f
+        for (qt in qTokens) {
+            val d = df[qt] ?: 0
+            val v = ln(1.0 + (n - d + 0.5) / (d + 0.5)).toFloat().coerceAtLeast(0.05f)
+            idf[qt] = v
+            maxLex += v
+        }
+        val k1 = 1.2f
+        val b = 0.75f
+
+        val scored = prepared.map { (c, toks, tf) ->
             val emb = if (queryEmb != null) parseEmbedding(c.embedding) else null
             val dense = if (queryEmb != null && emb != null && emb.size == queryEmb.size) cosine(queryEmb, emb).coerceIn(0f, 1f) else null
-            val toks = ArabicText.tokenSet(c.content).also { set ->
-                if (c.heading != null) {
-                    // عنوان المقطع جزء من سياقه الدلالي
+            var lex: Float
+            if (qTokens.isEmpty()) {
+                lex = if (qNorm.length > 2 && ArabicText.normalize(c.content).contains(qNorm)) 1f else 0f
+            } else {
+                var raw = 0f
+                val dl = toks.size.toFloat().coerceAtLeast(1f)
+                for (qt in qTokens) {
+                    val f = tf[qt] ?: 0
+                    if (f > 0) {
+                        val w = idf[qt] ?: 0f
+                        raw += w * (f * (k1 + 1f)) / (f + k1 * (1f - b + b * dl / avgDl))
+                    }
+                }
+                lex = if (maxLex > 0f) (raw / maxLex).coerceIn(0f, 1f) else 0f
+                // مكافأة تطابق العنوان
+                val hToks = c.heading?.let { ArabicText.tokenSet(it) } ?: emptySet()
+                if (hToks.isNotEmpty()) {
+                    val hits = qTokens.count { it in hToks }
+                    if (hits > 0) lex = min(1f, lex + 0.15f * hits / qTokens.size)
+                }
+                // مكافأة تطابق العبارة الكاملة (مثل "تعريف choch" أو "كنس السيولة")
+                if (qNorm.length >= 4) {
+                    val cNorm = ArabicText.normalize((c.heading ?: "") + " " + c.content)
+                    if (cNorm.contains(qNorm)) lex = min(1f, lex + 0.25f)
                 }
             }
-            val lex = lexicalScore(qTokens, qNorm, setIfHeading(toks, c.heading), ArabicText.normalize(c.heading ?: ""))
-            val score = if (dense != null) 0.65f * dense + 0.35f * lex else lex
-            Scored(c, score, toks, emb)
+            // الوزن المعجمي غالب عند غياب/ضعف التمثيلات: 0.65 معجمي مقابل 0.35 دلالي فقط عند تفعيل الوضع الدلالي
+            val score = if (dense != null) 0.35f * dense + 0.65f * lex else lex
+            Scored(c, score, if (toks.isEmpty()) emptySet() else toks.toSet(), emb)
         }.sortedByDescending { it.score }
 
-        if (scored.isEmpty()) return@withContext RetrievalResult(emptyList(), queryEmb)
+        if (scored.isEmpty()) return@withContext RetrievalResult(emptyList(), queryEmb, elapsedMs = System.currentTimeMillis() - startedAt, denseUsed = queryEmb != null)
 
-        // MMR: نوازن بين الصلة والتنويع حتى لا تعود 4 مقاطع متشابهة
+        // MMR: نوازن بين الصلة والتنويع حتى لا تعود مقاطع متشابهة
         val pool = scored.take((k * 4).coerceAtLeast(k))
         val selected = mutableListOf<Scored>()
         val selectedScores = mutableListOf<Float>()
@@ -93,35 +180,53 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
                 val mmr = 0.8f * cand.score - 0.2f * maxSim
                 if (mmr > bestScore) { bestScore = mmr; best = cand }
             }
-            val b = best ?: break
-            selected.add(b)
-            selectedScores.add(b.score)
+            val b2 = best ?: break
+            selected.add(b2)
+            selectedScores.add(b2.score)
         }
-        RetrievalResult(selected.map { it.chunk }, queryEmb, selectedScores)
+        RetrievalResult(
+            selected.map { it.chunk },
+            queryEmb,
+            selectedScores,
+            elapsedMs = System.currentTimeMillis() - startedAt,
+            denseUsed = queryEmb != null
+        )
     }
 
-    private fun setIfHeading(tokens: Set<String>, heading: String?): Set<String> {
-        if (heading.isNullOrBlank()) return tokens
-        val h = ArabicText.tokens(heading)
-        return if (h.isEmpty()) tokens else tokens + h
-    }
-
-    /** درجة معجمية 0..1: تغطية كلمات الاستعلام + مكافأة للعبارة المطابقة */
-    private fun lexicalScore(qTokens: Set<String>, qNorm: String, chunkTokens: Set<String>, chunkNorm: String): Float {
-        if (qTokens.isEmpty()) return if (qNorm.length > 2 && chunkNorm.contains(qNorm)) 1f else 0f
-        var hit = 0
-        for (t in qTokens) if (t in chunkTokens) hit++
-        var score = hit.toFloat() / qTokens.size
-        if (qNorm.length >= 6 && chunkNorm.contains(qNorm)) score = min(1f, score + 0.25f)
-        return score
-    }
-
-    suspend fun answerWithSources(modelId: Long, query: String): AnswerWithSources = withContext(Dispatchers.IO) {
+    suspend fun answerWithSources(
+        modelId: Long,
+        query: String,
+        history: List<Pair<String, String>> = emptyList(),
+        profile: SpecializationProfile? = null,
+        onToken: (String) -> Unit = {}
+    ): AnswerWithSources = withContext(Dispatchers.IO) {
         ensureActive()
-        if (!settings.ragEnabled) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = ANSWER_MAX_TOKENS, temperature = settings.temperature, priority = InferencePriority.CHAT), emptyList(), false)
+        val baseMessages = buildList {
+            add("system" to buildSystemPrompt(profile))
+            history.takeLast(6).forEach { add(it) }
+        }
+        if (!settings.ragEnabled) {
+            val ans = gateway.chat(
+                baseMessages + ("user" to query),
+                maxTokens = ANSWER_MAX_TOKENS,
+                temperature = settings.temperature,
+                priority = InferencePriority.CHAT,
+                onToken = onToken
+            )
+            return@withContext AnswerWithSources(ans, emptyList(), false)
+        }
         val retrieval = retrieve(modelId, query, priority = InferencePriority.CHAT)
-        if (retrieval.chunks.isEmpty()) return@withContext AnswerWithSources(gateway.chat(listOf("user" to query), maxTokens = ANSWER_MAX_TOKENS, temperature = settings.temperature, priority = InferencePriority.CHAT) + "\n\n[لا توجد مصادر]", emptyList(), false)
-        val sources = retrieval.chunks.mapIndexed { i, c ->
+        if (retrieval.chunks.isEmpty()) {
+            val ans = gateway.chat(
+                baseMessages + ("user" to query),
+                maxTokens = ANSWER_MAX_TOKENS,
+                temperature = settings.temperature,
+                priority = InferencePriority.CHAT,
+                onToken = onToken
+            ) + "\n\n[لا توجد مصادر]"
+            return@withContext AnswerWithSources(ans, emptyList(), false)
+        }
+        val contextSources = retrieval.chunks.mapIndexed { i, c ->
             val doc = app.database.knowledgeDao().getDocument(c.documentId)
             ContextSource(
                 label = "S${i + 1} — ${c.heading ?: "قسم"} — صفحة ${c.pageNumber}",
@@ -132,13 +237,36 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
                 rawContent = c.content
             )
         }
-        val context = buildGroundedContext(sources)
-        val userPrompt = buildGroundedPrompt(query, context)
+        val mappedSources = contextSources.map { s -> Source(s.fileName, s.pageNumber, s.heading, s.rawContent.take(240)) }
+
+        // وضع «اقتباس حرفي»: إذا طابق السؤال سؤالاً/عنواناً في المصدر نعيد الجواب الحرفي مباشرة
+        for ((i, c) in retrieval.chunks.withIndex()) {
+            val literal = extractLiteralAnswer(query, c.content)
+            if (literal != null) {
+                val answer = "$literal\n[S${i + 1}]"
+                onToken(answer)
+                return@withContext AnswerWithSources(
+                    answer, mappedSources, true,
+                    grounding = 1f, sourceScores = retrieval.scores, literal = true
+                )
+            }
+        }
+
+        val context = buildGroundedContext(contextSources)
+        val userPrompt = buildGroundedPrompt(query, context, profile)
         val ans = gateway.chat(
-            listOf("system" to "أنت مساعد متخصص يجيب بالاعتماد على المصادر المرفقة فقط. اذكر أرقام المصادر [S1] [S2] عند الاستشهاد. إن لم تجد الإجابة في المصادر فقل صراحة: لا أعلم." , "user" to userPrompt),
-            maxTokens = ANSWER_MAX_TOKENS, temperature = settings.temperature, priority = InferencePriority.CHAT
+            baseMessages + ("user" to userPrompt),
+            maxTokens = ANSWER_MAX_TOKENS,
+            temperature = settings.temperature,
+            priority = InferencePriority.CHAT,
+            onToken = onToken
         )
-        AnswerWithSources(ans, sources.map { s -> Source(s.fileName, s.pageNumber, s.heading, s.rawContent.take(120)) }, true)
+        val g = QualityGate.grounding(context, ans)
+        val refused = lookLikeRefusal(ans)
+        val finalAns = if (!refused && g < LOW_GROUNDING_THRESHOLD) {
+            "لا أستطيع الإجابة بثقة: إجابة النموذج غير مدعومة بما يكفي بالمصادر المسترجعة (درجة الارتكاز ${(g * 100).toInt()}%). أعد صياغة السؤال أو استورد مصدراً أوضح."
+        } else ans
+        AnswerWithSources(finalAns, mappedSources, true, grounding = g, sourceScores = retrieval.scores)
     }
 
     /**
@@ -217,15 +345,17 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
 
     companion object {
         private const val TAG = "RagService"
-        /** حد أحرف كل مصدر في سياق RAG — يقلص زمن معالجة البرومبت (prefill) على الهاتف. */
-        const val PER_SOURCE_CHARS = 600
-        /** الحد الإجمالي لأحرف كل المصادر في البرومبت (~3 مصادر كاملة). */
-        const val MAX_CONTEXT_CHARS = 1800
-        /** حد رموز إجابة RAG — يقلص زمن التوليد دون قطع الإجابة المفيدة. */
-        const val ANSWER_MAX_TOKENS = 256
+        /** حد أحرف كل مصدر في سياق RAG — يمرر المقطع كاملاً تقريباً (تعريف CHoCH كان يُقتطع عند 600). */
+        const val PER_SOURCE_CHARS = 1400
+        /** الحد الإجمالي لأحرف كل المصادر في البرومبت (~مصدران كاملان). */
+        const val MAX_CONTEXT_CHARS = 3000
+        /** حد رموز إجابة RAG — أطول من 256 حتى لا يُقطع الجواب المفيد، مع بث وإيقاف من الواجهة. */
+        const val ANSWER_MAX_TOKENS = 384
+        /** حد أدنى لارتكاز الإجابة على السياق؛ أقل منه يُرفض الرد الجاهز صراحة. */
+        const val LOW_GROUNDING_THRESHOLD = 0.20f
 
         /**
-         * يبني سياق RAG مقتصداً: كل مصدر يُقصّ إلى [perSourceChars] ويُوقف الإلحاق
+         * يبني سياق RAG: كل مصدر يُقصّ إلى [perSourceChars] ويُوقف الإلحاق
          * عند [maxTotalChars]. دالة نقية قابلة للاختبار دون Android.
          */
         fun buildGroundedContext(
@@ -256,13 +386,81 @@ class RagService(private val app: AIApplication, private val gateway: InferenceG
 
         fun buildPrompt(query: String, context: String): String = buildString { append("أنت نموذج ذكاء اصطناعي متخصص. استخدم المعرفة المرفقة فقط للإجابة، وإن لم تجد الإجابة فقل إنك لا تعرف. اذكر المصدر ورقم الصفحة.\n\n=== المعرفة المسترجعة ===\n").append(context).append("\n\n=== السؤال ===\n").append(query).append("\n\n=== الإجابة ===\n") }
 
+        fun buildSystemPrompt(profile: SpecializationProfile? = null): String {
+            if (profile == null) {
+                return "أنت مساعد متخصص يجيب بالاعتماد على المصادر المرفقة فقط. اذكر أرقام المصادر [S1] [S2] عند الاستشهاد. إن لم تجد الإجابة في المصادر فقل صراحة: لا أعلم. أجب بالعربية."
+            }
+            val subs = if (profile.subSpecializations.isNotEmpty()) " (${profile.subSpecializations.joinToString("، ")})" else ""
+            return "أنت مساعد متخصص في ${profile.domain}$subs. يجيب بالاعتماد على المصادر المرفقة فقط. اذكر أرقام المصادر [S1] [S2] عند الاستشهاد. إن لم تجد الإجابة في المصادر فقل صراحة: لا أعلم. أجب بلغة ${profile.language}."
+        }
+
         /** برومبت RAG مع مصادر مرقّمة — يسمح للنموذج بالاستشهاد [S1] */
-        fun buildGroundedPrompt(query: String, numberedContext: String): String = buildString {
+        fun buildGroundedPrompt(query: String, numberedContext: String, profile: SpecializationProfile? = null): String = buildString {
+            if (profile != null) {
+                val subs = if (profile.subSpecializations.isNotEmpty()) " (${profile.subSpecializations.joinToString("، ")})" else ""
+                append("أنت مساعد متخصص في ${profile.domain}$subs. ")
+            }
             append("استخدم المصادر المرقّمة التالية فقط للإجابة. لا تستخدم معلومات من خارجها. ")
-            append("إذا لم تكفِ المصادر فقل: «لا أعلم» ثم اذكر ما ينقصك. اذكر أرقام المصادر [S1] عند كل معلومة.\n\n")
+            append("إذا لم تكفِ المصادر فقل: «لا أعلم» ثم اذكر ما ينقصك. اذكر أرقام المصادر [S1] عند كل معلومة. ")
+            append("انتبه للاتجاهات والأرقام كما وردت حرفياً في المصدر (لا تقلب M5 و M15).\n\n")
             append("=== المصادر ===\n").append(numberedContext)
             append("\n\n=== السؤال ===\n").append(query)
             append("\n\n=== الإجابة بالعربية ===\n")
+        }
+
+        /**
+         * يستخرج جواباً حرفياً إذا طابق السؤال سؤالاً/عنواناً داخل المقطع
+         * (مثل كتب الأسئلة والأجوبة: «س: ...؟\nجواب...»). يعيد null إن لم يوجد تطابق قوي.
+         * دالة نقية قابلة للاختبار.
+         */
+        fun extractLiteralAnswer(query: String, content: String): String? {
+            val qNorm = ArabicText.normalize(query)
+            val qTokens = ArabicText.tokens(query).toSet()
+            if (qNorm.length < 4 || qTokens.isEmpty() || content.isBlank()) return null
+            val lines = content.replace("\r\n", "\n").replace('\r', '\n').split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.size < 2) return null
+
+            fun matches(line: String): Boolean {
+                val lNorm = ArabicText.normalize(line)
+                if (lNorm.length < 4) return false
+                if (lNorm == qNorm || (qNorm.length >= 6 && (lNorm.contains(qNorm) || qNorm.contains(lNorm)))) return true
+                val lTokens = ArabicText.tokens(line).toSet()
+                if (lTokens.isEmpty()) return false
+                val inter = qTokens.count { it in lTokens }
+                val coverage = inter.toFloat() / qTokens.size
+                val jaccard = ArabicText.jaccard(qTokens, lTokens)
+                return jaccard >= 0.65f || (coverage >= 0.75f && lTokens.size <= qTokens.size + 4)
+            }
+
+            // تمرير أول: سطور تبدو أسئلة، ثم أي سطر مطابق
+            for (onlyQuestions in listOf(true, false)) {
+                for ((i, line) in lines.withIndex()) {
+                    if (i == lines.lastIndex) continue
+                    val isQ = line.endsWith("?") || line.endsWith("؟")
+                    if (onlyQuestions && !isQ) continue
+                    if (!matches(line)) continue
+                    val answerLines = mutableListOf<String>()
+                    var len = 0
+                    for (j in (i + 1) until lines.size) {
+                        val l = lines[j]
+                        if (answerLines.isNotEmpty() && (l.endsWith("?") || l.endsWith("؟")) && !l.startsWith("ج")) break
+                        answerLines.add(l)
+                        len += l.length + 1
+                        if (len >= 500) break
+                    }
+                    val ans = answerLines.joinToString("\n").trim()
+                    if (ans.length >= 15) return ans.take(600)
+                }
+            }
+            // صيغة سطر واحد: "س: ... ج: ..."
+            val inline = Regex("[جJ]\\s*[:：]\\s*(.+)").find(content)?.groupValues?.getOrNull(1)?.trim()
+            if (inline != null && inline.length >= 15) return inline.take(600)
+            return null
+        }
+
+        private fun lookLikeRefusal(answer: String): Boolean {
+            val n = ArabicText.normalize(answer)
+            return n.contains("لا اعلم") || n.contains("لا يوجد") || n.contains("غير موجود") || n.contains("لا تتضمن")
         }
     }
 }

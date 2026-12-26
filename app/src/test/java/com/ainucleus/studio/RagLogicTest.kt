@@ -53,9 +53,27 @@ class RagLogicTest {
         assertEquals("", tiny)
     }
 
-    @Test fun ragAnswerTokenLimitIsReduced() {
-        assertTrue(RagService.ANSWER_MAX_TOKENS in 128..256)
-        assertTrue(RagService.MAX_CONTEXT_CHARS <= 1800)
+    @Test fun ragLimitsAllowFullDefinitions() {
+        assertTrue(RagService.ANSWER_MAX_TOKENS in 256..512)
+        assertTrue(RagService.PER_SOURCE_CHARS >= 1200)
+        assertTrue(RagService.MAX_CONTEXT_CHARS in 2400..3600)
+    }
+
+    @Test fun literalAnswerExtractedFromQaUnit() {
+        val content = "1) أساسيات تداول الذهب\nما الفرق بين BOS وCHoCH في الذهب؟\nBOS هو كسر الهيكل واستمرار الاتجاه، أما CHoCH فهو تغير الشخصية وانعكاس محتمل.\n2) ما هو FVG؟\nFVG هو فراغ سعري غير عادل."
+        val q = "ما الفرق بين BOS وCHoCH في الذهب؟"
+        val ans = RagService.extractLiteralAnswer(q, content)
+        assertNotNull(ans)
+        assertTrue(ans!!.contains("BOS هو كسر الهيكل"))
+        assertFalse(ans.contains("FVG"))
+    }
+
+    @Test fun groundedPromptIncludesSourcesAndProfile() {
+        val profile = com.ainucleus.studio.data.settings.SpecializationProfile(modelId = 1, modelName = "test", domain = "التداول", language = "العربية", subSpecializations = listOf("الذهب"))
+        val p = RagService.buildGroundedPrompt("ما هو BOS؟", "[S1 — فصل — صفحة 1]\nBOS كسر الهيكل", profile)
+        assertTrue(p.contains("التداول"))
+        assertTrue(p.contains("[S1"))
+        assertTrue(p.contains("ما هو BOS؟"))
     }
 
     @Test fun embeddingNormalization() {
