@@ -34,9 +34,16 @@
 ## قاعدة البيانات والاختبار الحي (المرحلة 6)
 - **الترحيلات**: `data/db/AppMigrations.kt` يعرّف `SQL_x_y` و`MIGRATION_x_y` وخريطة `sqlByEdge` و`ALL`. `AppDatabase` الإصدار 3 يربط `addMigrations(*AppMigrations.ALL)` بلا ترحيل مدمّر. المخططات المُصدَّرة في `app/schemas/.../{2,3}.json` ويجب إيداعها مع أي تغيير مخطط.
 - **حارس CI (`scripts/ci/verify_room_schema.py`)**: يعمل في `ci.yml` و`nightly.yml` و`release.yml` قبل الاختبارات/البناء. يتحقق من إصدار `@Database` ومطابقته لأحدث مخطط، وغياب `fallbackToDestructiveMigration`، واتساق `SQL`/`Migration`/`sqlByEdge` وسلسلة الترحيلات بلا فجوات، ثم يحاكي كل ترحيل عبر sqlite3 ويقارن المخطط الناتج كاملاً مع المخطط الهدف.
-- **Release**: `release.yml` يشغّل حارس المخطط و`:app:testDebugUnitTest` قبل `assembleRelease`/`bundleRelease`، ووسمه الافتراضي `v3.3.1`.
+- **Release**: `release.yml` يشغّل حارس المخطط و`:app:testDebugUnitTest` قبل `assembleRelease`/`bundleRelease`، ووسمه الافتراضي `v3.4.0`.
 - **الاختبار الحي النهائي (`scripts/ci/live_test.sh [apk]`)**: يتطلب جهاز adb متصلًا (`adb get-state = device`) وAPK تصحيح قابل للتصحيح (`run-as`). الخطوات: تثبيت، تشغيل والتحقق من غياب `FATAL EXCEPTION`، سحب قاعدة v3 الجديدة والتحقق من المخطط كاملاً وبصمة `room_master_table`، ثم حقن قاعدة v2 مبنية من `2.json` مع بيانات (نموذج/تقييم/إصدار) وإعادة التشغيل للتحقق من ترحيل Room الحي 2→3 وحفظ البيانات وتحديث البصمة. عند عدم توفر جهاز يخرج السكربت برسالة عربية واضحة دون تعديل أي شيء.
 - **التشغيل المحلي عند غياب NDK**: يُستخدم `app/build/manual-jniLibs/arm64-v8a/libainucleus_jni.so` مؤقتاً في `app/src/main/jniLibs/arm64-v8a/` مع تخطي مهمتي CMake (`-x configureCMakeDebug[arm64-v8a] -x buildCMakeDebug[arm64-v8a]`)، والبناء الرسمي الكامل عبر GitHub Actions.
+
+## تحسينات v3.4.0 (RAG + البث + الباكتيست التقني + المعلم)
+- **RAG والمعرفة**: تقطيع `SemanticChunker` 480/60/600 مع وحدات سؤال/جواب، سياق RAG 1400/3000، BM25 معجمي أولاً + وضع دلالي اختياري (`ragDenseEnabled` مع كاش LRU)، اقتباس حرفي ورفض ارتكاز < 0.20، وتنظيف `TextExtractor` (NFKC + إزالة محارف الاتجاه + `sortByPosition`) مع تحذيرات ورفض الاستيراد الفارغ.
+- **البث والإلغاء**: `nativeGenerateStream` بتجميع UTF-8 + `g_stop_requested`/`nativeRequestStop`؛ `InferenceGateway.chat(onToken)` و`AppViewModel.chatPartial/stopChat`؛ واجهة المحادثة تعرض البث والمؤقّت وزر الإيقاف والمصادر/الدرجات/الارتكاز.
+- **الباكتيست التقني**: `TechnicalSignalEngine` نقي حتمي (EMA 8/21 + RSI 14 + اختراق 10 + ATR 14) و`BacktestMode.TECHNICAL` افتراضي في الواجهة؛ وضع LLM بسقوف `maxSignalCalls`/`maxLessonCalls`/`eventCooldown` وتقدير مسبق للاستدعاءات.
+- **المعلم والتقسيم**: بوابة `QualityGate` على أمثلة المعلم بدفعات ≤ 5 وإعادة محاولة أصغر عند المهلة و`maxAttempts=1`؛ `sourceRef`؛ `ScientificSplit.minValFor/minTrainFor` (10/10 عند ≥ 20 معتمداً، 1/1 للأصغر) وبوابات `audit.ok` قبل التصدير/الحزمة/التقييم؛ `TeacherUiState` وبطاقة حالة المعلم الثابتة.
+- **CI/الاختبارات**: 18 فئة و164 اختبار وحدة (منها 6 لـ`TechnicalSignalEngine`)، حارس Room الإصدار 3 بلا تغيير مخطط، وبناء APK الرسمي يتضمن JNI/CMake الجديد. التفاصيل في `docs/FIXES_v3.4.0.md`.
 
 ## مجموعة العينة
 `datasets/sample/` (13 تدريب / 3 تحقق) تُستخدم للتحقق السريع من المسارات وجدولة الفحوص. التدريب الحقيقي يستخدم `datasets/current/`.

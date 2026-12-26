@@ -1,7 +1,7 @@
 # ذاكرة مشروع AI Nucleus Studio — تقرير الحالة والبناء (آخر تحديث: 2026-12-26)
 
 > هذا الملف هو المرجع الكامل لأي محادثة جديدة. الملخص السريع والقواعد الإلزامية في `AGENTS.md` بالجذر.
-> التوثيق المرتبط: `RELEASE_NOTES.md` (سجل الإصدارات) · `docs/TEST_REPORT_v3.3.1.md` (تقرير الاختبار العملي v3.3.1 من البداية مع RAG — الأحدث) · `docs/TEST_REPORT_v3.3.0.md` (نقاط الاختبار العملي v3.3.0 وإصلاحاتها والمتبقي) · `docs/ARCHITECTURE.md` · `docs/AUTOMATION.md` · `README.md` · `TRAINING_LAB.md`.
+> التوثيق المرتبط: `RELEASE_NOTES.md` (سجل الإصدارات) · `docs/FIXES_v3.4.0.md` (تقرير إصلاحات v3.4.0 ومطابقة أولويات تقرير v3.3.1 — الأحدث) · `docs/TEST_REPORT_v3.3.1.md` (تقرير الاختبار العملي v3.3.1 من البداية مع RAG) · `docs/TEST_REPORT_v3.3.0.md` (نقاط الاختبار العملي v3.3.0 وإصلاحاتها والمتبقي) · `docs/ARCHITECTURE.md` · `docs/AUTOMATION.md` · `README.md` · `TRAINING_LAB.md`.
 
 ---
 
@@ -25,21 +25,19 @@
 
 | العنصر | القيمة |
 |---|---|
-| الإصدار | **3.3.1** — `versionCode 18` (`app/build.gradle.kts`) |
+| الإصدار | **3.4.0** — `versionCode 19` (`app/build.gradle.kts`) |
 | الفرع | `main` متزامن مع `origin/main` (0 ahead / 0 behind) |
-| آخر إيداع كود | `fc0fa29 fix(version): bump to 3.3.1 and document usability and performance fixes` (فوق 5 إيداعات إصلاح: `4efa957` ثم `79b4c58` ثم `88f1f5c` ثم `4084e69` ثم `a5b7632`) |
+| آخر إيداع كود | إيداعات v3.4.0: `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → إيداع رفع الإصدار 3.4.0 وتحديث التوثيق |
 | المستودع | `https://github.com/aljradiaa-code/ai-nucleus-studio.git` · `gh` مسجّل باسم `aljradiaa-code` (scopes: gist, read:org, repo, workflow) |
-| حالة المراحل | **0–6 منجزة** وفق الجدول الزمني المحدّث + إصلاحات v3.3.1 |
-| الاختبارات | **152/152 ناجحة، 0 فشل، 0 أخطاء** (17 فئة) |
-| CI الرسمي | Run `51865816574` **نجح** للالتزام `fc0fa29` — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574 |
-| مدة CI (وظيفة الأندرويد) | 5د 53ث تقريباً (اختبارات + بناء Kotlin/JNI/CMake + رفع APK) |
-| APK الرسمي المنزّل | 106 MB · `versionName 3.3.1` / `versionCode 18` · SHA-256 `a9e88a588a3afb09521bed4e5e17c58cca9d89546e1b567554db53af0736c569` |
-| مسار APK | `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.3.1-debug.apk` ونسخة للتثبيت اليدوي في `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` |
+| حالة المراحل | **0–6 منجزة** وفق الجدول الزمني المحدّث + إصلاحات v3.3.1 + إصلاحات v3.4.0 (أولويات تقرير v3.3.1 + الباكتيست التقني) |
+| الاختبارات | **164/164 ناجحة، 0 فشل، 0 أخطاء** (18 فئة) |
+| CI الرسمي | Run `51888802835` **نجح** للالتزام `cb841bb` (3د42ث، يتضمن JNI/CMake الجديد) — ثم يُشغَّل CI جديد لإيداع رفع الإصدار — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835 |
+| APK الرسمي | قيد التحديث لإصدار 3.4.0 (19) — APK v3.3.1 السابق (106 MB، SHA-256 `a9e88a58…`) ما زال في مجلد العمل و`/sdcard/Download/` |
 | الاختبار الحي | **لم يُنفَّذ على الجهاز** — يتوقف على اتصال ADB (غير متصل) |
-| التثبيت على الجهاز | **مثبّت فعلياً v3.3.1 (18)** — ظهر في شاشة الإعدادات أثناء الاختبار العملي بتاريخ 2026-12-26 (تثبيت يدوي سابق)؛ التثبيت الصامت من التطبيق مرفوض من uid التطبيق (`SecurityException: INTERACT_ACROSS_USERS_FULL`) |
-| الاختبار العملي v3.3.1 | **مُنفَّذ من البداية مع تفعيل RAG (2026-12-26)** — التقرير الكامل: `docs/TEST_REPORT_v3.3.1.md` |
+| التثبيت على الجهاز | **مثبّت فعلياً v3.3.1 (18)** — لم يُثبَّت 3.4.0 بعد (يحتاج تثبيتاً يدوياً من `/sdcard/Download/`) |
+| الاختبار العملي v3.3.1 | **مُنفَّذ من البداية مع تفعيل RAG (2026-12-26)** — التقرير الكامل: `docs/TEST_REPORT_v3.3.1.md`؛ أولوياته عُولجت في v3.4.0 (`docs/FIXES_v3.4.0.md`) |
 
-**ملاحظة عن الدفع:** دُفعت إيداعات v3.3.1 الستة واحداً تلو الآخر (دفعات صغيرة) إلى `origin/main`، والعمليات الوسيطة لـ CI أُلغيت تلقائياً عبر `concurrency group: ci-${{ github.ref }}` وبقيت العملية النهائية الناجحة `51865816574`.
+**ملاحظة عن الدفع:** دُفعت إيداعات v3.4.0 الستة واحداً تلو الآخر (دفعات صغيرة) إلى `origin/main`، ونجح CI للالتزام `cb841bb` (run `51888802835`)؛ ثم يُدفع إيداع رفع الإصدار 3.4.0/التوثيق ويُنتظر CI وAPK الرسمي.
 
 ---
 
@@ -59,7 +57,28 @@
 
 ---
 
-## 4) النسخة الأخيرة v3.3.1 (إصلاحات تجربة الاستخدام والأداء) — فوق المرحلة 6
+## 4) النسخة الأخيرة v3.4.0 (إصلاح RAG + البث/الإلغاء + الباكتيست التقني + المعلم/التقسيم) — فوق v3.3.1
+
+**الهدف:** تنفيذ أولويات تقرير الاختبار العملي v3.3.1 (القسم 8) + نقاط تحسين تجربة الاستخدام + باكتيست تقني بلا LLM. **لم يتغيّر مخطط Room (الإصدار 3).** التفاصيل الكاملة والمطابقة في `docs/FIXES_v3.4.0.md`، والملخص:
+
+- **RAG (`0fd2fa8` + `cb841bb`):**
+  - `SemanticChunker`: الهدف 480 حرفاً، التداخل 60، السقف الصارم 600 (بدل ~4000)، إبقاء وحدات السؤال/الجواب معاً، إزالة الجمل المتكررة.
+  - `RagService`: استرجاع BM25 معجمي أولاً (df/idf، k1=1.2، b=0.75، مكافأة عنوان 0.15/تطابق عبارة 0.25، MMR 0.8/0.2)؛ التضمين اختياري `ragDenseEnabled` (افتراضياً `false`) مع كاش LRU 32 ووزن 0.65 معجمي + 0.35 دلالي عند تفعيله؛ `PER_SOURCE_CHARS=1400`، `MAX_CONTEXT_CHARS=3000`، `ANSWER_MAX_TOKENS=384`، `LOW_GROUNDING_THRESHOLD=0.20f`.
+  - وضع «اقتباس حرفي» (`extractLiteralAnswer`) يعيد جواب المصدر مع `[S1]` عند تطابق قوي للسؤال/العنوان؛ رفض الإجابة إذا كانت درجة `QualityGate.grounding` < 0.20 (إلا إذا بدت رفضاً واضحاً)؛ التخصص `SpecializationProfile` يُمرَّر إلى `buildSystemPrompt`/`buildGroundedPrompt`.
+  - `Distillation.kt` (`ArabicText`): `SCRIPT_BOUNDARY` يفصل العربية/اللاتينية (`وCHoCH` → `و choch`)؛ `DistillPrompts.topicExamples` يقبل `subTopics` و`QualityGate` يستخدم التطبيع الجديد.
+  - `TextExtractor`: `sanitizeExtractedText` (NFKC + إزالة محارف الاتجاه + تطبيع المسافات/الفقرات)، `sortByPosition` لـ PDF، تحذيرات عربية للـ PDF الصوري/منخفض النص/الفشل، `ExtractionResult.warning`؛ `KnowledgeRepository.importDocument` يعيد `ImportResult(documentId, chunks, pages, warning)` ويرفض إذا لم يُستخرج نص/مقاطع؛ `SettingsRepository.ragDenseEnabled`.
+- **البث والإلغاء (`45a5570`):** `LlmEngine.chatStream`/`requestStop`، `InferenceGateway.chat(onToken)`/`requestStop()`، `NativeLlama.generateStream` (كائن `Function1<String, Any?>` صريح) + `requestStop`، `native_llama.cpp`: `std::atomic<bool> g_stop_requested`، `nativeRequestStop`، سقف 1024، تجميع وحدات UTF-8 غير المكتملة قبل إرسالها إلى Java؛ `LlmEngineImpl` سقف 1024. `AppViewModel`: `chatPartial`، `ChatMessage` (مصادر/درجات/ارتكاز/زمن/اقتباس/إلغاء)، `sendChat` يستخدم `onToken`، `stopChat()` يطلب الإيقاف الأصلي ويلغي `CHAT_GENERATION`؛ `ChatScreen`: فقاعة بث بمؤقّت/أحرف + زر إيقاف + شارات المصادر/الدرجة/الارتكاز/الاقتباس.
+- **الباكتيست التقني (`1817c55`):** `TechnicalSignalEngine` نقي حتمي: EMA 8/21، RSI 14، اختراق 10 شموع، ATR 14 (وقف 1.5×/هدف 2.5×)، تأكيد فريم أعلى اختياري (`higherTf`)، دروس تقنية محلية؛ `BacktestMode { TECHNICAL, LLM }`، `BacktestConfig.mode` افتراضي LLM، `maxSignalCalls`/`maxLessonCalls`/`eventCooldown` (0 = بلا قيد)، `Trade.signalCalls/lessonCalls/mode`؛ `Engines.kt` يمرّر `TechnicalSignalEngine` والإحصاءات؛ `BacktestSimulator` يطبّق السقوف والتهدئة؛ `AppViewModel`: `backtestConfig`/`estimateBacktest`/`runBacktestJob`؛ `BacktestScreen`: الوضع التقني افتراضي، إدخال سقف LLM (1–200)، تقدير الشموع/الاستدعاءات/الزمن، المؤشر والتقدم والإلغاء، وعرض الوضع/الاستدعاءات في النتائج. اختبار `TechnicalSignalEngineTest` (6).
+- **المعلم/التقسيم (`24f7e29`):** `ScientificSplit.minValFor/minTrainFor` (≥20 معتمداً → 10/10، 2..19 → 1/1، 0/1 → 0/0/1)؛ `TeacherService.generateExamples` ببوابة `QualityGate.evaluate` فعلية (درجة/لغة/تكرار/جودة، `QUALITY_THRESHOLD=0.6`، `BATCH_SIZE=5`)، `sourceRef` مسجّل، إعادة محاولة واحدة بطلب أصغر عند المهلة مع رسالة عربية، `chat(maxAttempts=1)`؛ `fetchKnowledge` يستخدم البروفايل ويقطّع بـ 480؛ `saveDataset` يحترم `isApproved` ويقسّم بـ min thresholds ويسجّل تدقيقاً؛ `TrainingRepository` يمنع التصدير/الحزمة قبل `audit.ok`؛ `EvaluationService.splitAuditBlockNote`. اختبار `ScientificEvalTest` (+1: `minValAndTrainThresholdsFollowScientificGate`).
+- **الواجهة والتخصص (`b7355a8` + `cb841bb`):** `TeacherUiState(busy, progress, message, ok)` في `AppViewModel` مع `testTeacherConnection`/`generateTeacherDataset`/`fetchTeacherKnowledge`/`resetTeacherRequests`؛ `TeacherScreen` أُعيدت كتابتها ببطاقة «حالة المعلم» ثابتة (تخصص + تقدّم + رسالة + عدّاد طلبات/تصفير) والعداد يُعاد بناؤه عبر `key(ui, requestTick)`؛ `KnowledgeScreen` يعرض عدد المقاطع وزمن الاسترجاع ومؤشر تقدم `LinearProgressIndicator`؛ `SettingsScreen` مفتاح «الاسترجاع الدلالي»؛ `Distillation/DistillPrompts` تستخدم `SpecializationProfile`.
+- **الاختبارات (`0fd2fa8`..`cb841bb`):** 18 فئة / **164 اختباراً** ناجحة محلياً وعلى CI؛ حارس Room ناجح (3، `[(2, 3)]`)؛ أصول التدريب ناجحة. `ChunkerTest` صُحّح: أشكال «مرحبا» الصحيحة `\uFEE3\uFEAE\uFEA2\uFE92\uFE8D`، والفقرات `\n\n` مقابل سطر واحد `\n`.
+- **CI:** run `51888802835` نجح للالتزام `cb841bb` (وظيفة التدريب ~9ث، وظيفة الأندرويد 3د42ث: اختبارات + بناء debug APK بـ NDK/CMake/JNI الجديد مع `nativeRequestStop`/UTF-8) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835
+- **التوثيق والإصدار:** `app/build.gradle.kts` → 3.4.0/19؛ `release.yml` الوسم الافتراضي v3.4.0؛ `RELEASE_NOTES.md` قسم v3.4.0؛ `docs/FIXES_v3.4.0.md` جديد؛ تحديث `ARCHITECTURE`/`AUTOMATION`/`README`/`PROJECT_MEMORY`/`AGENTS`/`TEST_REPORT_v3.3.1`.
+- **ملاحظة بيئة:** البناء المحلي (بدون NDK) يستخدم JNI القديم؛ لا بد من APK الرسمي من CI لتضمين تعديلات `native_llama.cpp`. الاختبار الحي ما زال متوقفاً على ADB غير المتصل.
+
+---
+
+## 4-سابق) النسخة v3.3.1 (إصلاحات تجربة الاستخدام والأداء) — فوق المرحلة 6
 
 **الهدف:** إصلاح نقاط الضعف المرصودة عملياً في v3.3.0: تمرير القائمة الجانبية، إخفاء مفاتيح API، تغذية راجعة أوضح، اختبار اتصال المعلم بمحاولة واحدة ورسائل عربية، حذف مستندات المعرفة ذرّياً، وتقليص سياق RAG وبرومبت ReAct لتسريع الباكتيست.
 
@@ -193,7 +212,7 @@ ai-nucleus-studio/  (جذر المستودع)
 ├─ README.md / RELEASE_NOTES.md / TRAINING_LAB.md
 ├─ docs/{ARCHITECTURE,AUTOMATION,DESIGN_SYSTEM,TRADING_RULES,PROJECT_MEMORY}.md
 ├─ app/
-│  ├─ build.gradle.kts                # versionCode 17 / versionName 3.3.0
+│  ├─ build.gradle.kts                # versionCode 19 / versionName 3.4.0
 │  ├─ schemas/com.ainucleus.studio.data.db.AppDatabase/{2,3}.json
 │  └─ src/
 │     ├─ main/cpp/native_llama.cpp    # جسر JNI صغير يُبنى بـ CMake/NDK ويرتبط بـ libllama/libggml
@@ -212,7 +231,7 @@ ai-nucleus-studio/  (جذر المستودع)
 │     │  │  ├─ model/ModelRepository.kt, settings/SettingsRepository.kt, knowledge/*, evolution/*
 │     │  ├─ engine/ (LlmEngine/NativeLlama)
 │     │  └─ ui/{AppViewModel.kt, nav/{Screen.kt, AppNavigation.kt}, screens/*, components/*, theme/*}
-│     ├─ test/java/com/ainucleus/studio/   # 16 فئة اختبار — 140 اختباراً
+│     ├─ test/java/com/ainucleus/studio/   # 18 فئة اختبار — 164 اختباراً
 │     └─ androidTest/... (غير مستخدم في CI الحالي)
 ├─ .github/workflows/{ci,nightly,release,train-lora,export-gguf,dataset-build,evaluate-model,publish-model}.yml
 ├─ scripts/
@@ -247,30 +266,31 @@ ai-nucleus-studio/  (جذر المستودع)
 
 ---
 
-## 10) الاختبارات (152 اختباراً — 17 فئة)
+## 10) الاختبارات (164 اختباراً — 18 فئة)
 
 | الفئة | العدد | المجال |
 |---|---|---|
-| DatabaseMigrationTest | 4 | ترحيل 2→3 عبر sqlite-jdbc ومطابقة المخططات |
 | IntegrityDiagnosticsTest | 34 | GGUF، SHA-256، قواعد السلامة، التشخيص، المنسّق |
-| ScientificEvalTest | 13 | التقييم العلمي، bootstrap، التقسيم العلمي |
-| BacktestSimulatorTest | 13 | الباكتست النقي |
+| ScientificEvalTest | 14 | التقييم العلمي، bootstrap، التقسيم العلمي + حدود minVal/minTrain |
+| BacktestSimulatorTest | 13 | الباكتيست النقي |
 | ChartSyncTest | 12 | تزامن الشارت |
 | JobManagerTest | 10 | مدير المهام |
+| DistillationLogicTest | 9 | التقطير وبوابة الجودة + فصل العربية/اللاتينية (`وCHoCH`) |
+| RagLogicTest | 9 | منطق RAG وتقليم السياق وحدود الرموز والاقتباس الحرفي |
 | CsvReaderTest | 8 | قراءة CSV |
-| DistillationLogicTest | 8 | التقطير وبوابة الجودة |
 | TradingTest | 8 | المؤشرات والتداول + ضغط السياق وحد إخراج ReAct |
 | BacktestReplayControllerTest | 7 | إعادة تشغيل الباكتست |
-| RagLogicTest | 7 | منطق RAG وتقليم السياق وحدود الرموز |
 | ModelEntityTest | 6 | كيانات النماذج |
 | TeacherErrorTest | 6 | رسائل أخطاء المعلم العربية والميزانية وعدم تسريب JSON |
+| TechnicalSignalEngineTest | 6 | المحرك الفني الحتمي (EMA/RSI/ATR/إشارات/حدود) |
+| ChunkerTest | 5 | تقسيم المستندات + تطبيع النصوص العربية والفقرات |
 | InferenceGatewayTest | 5 | بوابة الاستدلال |
+| DatabaseMigrationTest | 4 | ترحيل 2→3 عبر sqlite-jdbc ومطابقة المخططات |
 | EvalLogicTest | 4 | منطق التقييم |
 | ToolsTest | 4 | الأدوات |
-| ChunkerTest | 3 | تقسيم المستندات |
-| **الإجمالي** | **152** | 0 فشل / 0 أخطاء |
+| **الإجمالي** | **164** | 0 فشل / 0 أخطاء |
 
-- نتائج آخر تشغيل محلي: `BUILD SUCCESSFUL` — 152/152 (17 فئة).
+- نتائج آخر تشغيل محلي: `BUILD SUCCESSFUL` — 164/164 (18 فئة).
 - أوامر: `adev ./gradlew :app:testDebugUnitTest --console=plain` من `ai-nucleus-studio/`؛ ملاحظة: `adev` هو الغلاف المتاح على الجهاز (لا تستخدم `./gradlew` مباشرة/`--offline`).
 - اختبارات Python/السكربتات: `python3 scripts/ci/verify_room_schema.py`، `python3 scripts/training/validate_training_assets.py` (يشمل `selftest_automation.py`).
 
@@ -284,7 +304,9 @@ ai-nucleus-studio/  (جذر المستودع)
 - أي push جديد إلى `main` يُشغّل `CI` (`.github/workflows/ci.yml`).
 
 ### 11.2 عملية CI النهائية
-- **v3.3.1:** Run ID **51865816574** · الالتزام `fc0fa29` · النتيجة **success** (5د 53ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574
+- **v3.4.0 (كود قبل رفع الإصدار):** Run ID **51888802835** · الالتزام `cb841bb` · النتيجة **success** (وظيفة الأندرويد 3د42ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835 (يحوي JNI/CMake الجديد مع البث والإلغاء).
+- **v3.4.0 (رفع الإصدار + التوثيق):** يُسجَّل رقم التشغيل النهائي ونتيجة APK بعد الدفع.
+- **v3.3.1 (مرجعي):** Run ID **51865816574** · الالتزام `fc0fa29` · النتيجة **success** (5د 53ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574
 - **v3.3.0 (مرجعي):** Run ID: **51715061816** · Workflow: **CI** · الحدث: `push` إلى `main` · الالتزام: `17343caa9bda2f8667002061e5f11fbca3b5ea01` · النتيجة: **success**.
 - الوظائف:
   1. `Training assets & automation checks` ✓ — `validate_training_assets.py` + `py_compile` + **`verify_room_schema.py`**.
@@ -315,7 +337,8 @@ ai-nucleus-studio/  (جذر المستودع)
   1. تُنسخ مكتبة JNI المبنية مسبقاً مؤقتاً: `app/build/manual-jniLibs/arm64-v8a/libainucleus_jni.so` (58,696 بايت) إلى `app/src/main/jniLibs/arm64-v8a/libainucleus_jni.so`.
   2. `adev ./gradlew :app:assembleDebug --console=plain -x ":app:configureCMakeDebug[arm64-v8a]" -x ":app:buildCMakeDebug[arm64-v8a]"`.
   3. حذف النسخة المؤقتة فوراً (لا تُترك في `src/main/jniLibs/arm64-v8a/`؛ المجلد يحتوي فقط `libc++_shared.so`, `libggml.so`, `libllama.so`, `libomp.so`).
-- النتيجة المحلية: ~102MB `app/build/outputs/apk/debug/app-debug.apk`؛ أما البناء الرسمي (NDK/CMake) فيجري على GitHub Actions.
+- **مهم في v3.4.0:** مكتبة JNI المحلية القديمة (58,696 بايت) **لا تتضمن** `nativeRequestStop` ولا تجميع UTF-8 الجديد؛ لذلك APK المحلي لا يصلح لاختبار البث/الإلغاء الأصلي — استخدم APK الرسمي من CI (الذي بُني مع NDK/CMake ونجح في run `51888802835`).
+- النتيجة المحلية: ~102–106MB `app/build/outputs/apk/debug/app-debug.apk`؛ أما البناء الرسمي (NDK/CMake) فيجري على GitHub Actions.
 - توليد مخطط Room: `adev ./gradlew :app:kaptDebugKotlin --console=plain` (يكتب `app/schemas/.../N.json`؛ تحذير kapt غير ضار: `room.schemaLocation, kapt.kotlin.generated` options not recognized من معالج آخر).
 - `aapt2` موجود في PATH (`aapt2 dump badging <apk>` للتحقق من الإصدار).
 - `adev` يستغرق ~2–6 دقائق للاختبارات؛ استخدم timeout ≥ 600000.
@@ -355,30 +378,30 @@ ai-nucleus-studio/  (جذر المستودع)
 
 ## 15) الخطوات المقترحة القادمة (بعد هذه الذاكرة)
 
-1. **معالجة أولويات تقرير الاختبار العملي v3.3.1** (`docs/TEST_REPORT_v3.3.1.md` — القسم 8):
-   - إصلاح RAG: تقطيع حسب وحدات السؤال/الجواب (300–600 حرف)، رفع/إلغاء قصّ `PER_SOURCE_CHARS=600`، تطبيع واو العطف واللواحق وإبقاء `BOS`/`CHoCH` رموزاً مستقلة، بحث FTS/BM25 ورفع وزن المطابقة المعجمية.
-   - معالجة ضعف نموذج 0.5B: نموذج أكبر (1.5B/3B) أو وضع «اقتباس حرفي» مع رفض الإجابة غير المدعومة بالمصدر وإظهار درجة الارتكاز.
-   - السرعة والانتظار: استرجاع معجمي أولاً/تخزين تضمينات، بث الرد، زر إلغاء، مؤقّت، وحد توليد أقل.
-   - المعلم والتقسيم: بوابة جودة فعلية ومصدر لأمثلة المعلم، val ≥ 10 تلقائياً أو منع الاعتماد/التصدير قبل ذلك، إعادة محاولة عند المهلة بطلب أصغر ورسالة واضحة.
-   - شفافية الواجهة وربط التخصص ببرومبت المعلم والمعرفة المحلية.
-2. **التحقق من الترحيل 2→3 على جهاز مثبّت فعلياً** (النسخة 3.3.1 مثبّتة وظهرت في الإعدادات أثناء اختبار 2026-12-26).
-3. **الاختبار الحي النهائي** عند توصيل ADB: `bash scripts/ci/live_test.sh` ثم توثيق النتيجة.
-4. **اختياري:** تشغيل `Release APK` workflow يدوياً للوسم `v3.3.1` لبناء APK/AAB رسمي ونشره GitHub Release (يتطلب تأكيد المستخدم لأنه ينشئ Release عاماً).
+1. **تثبيت APK الرسمي v3.4.0 (19)** من `/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk` يدوياً (يتطلب المستخدم) ثم إعادة الاختبار العملي على كتاب حقيقي:
+   - التحقق من RAG في BOS/CHoCH (تقطيع 480/600، BM25، الاقتباس الحرفي، رفض الارتكاز < 0.20)، وزمن الاسترجاع/الرد.
+   - التحقق من بث المحادثة وزر الإيقاف (يتطلب JNI الجديد من CI).
+   - اختبار الباكتيست التقني السريع (CSV) ومقارنته بوضع LLM المسقوف.
+   - اختبار المعلم: بوابة الجودة، المصدر، الدفعات ≤5، وإعادة المحاولة عند المهلة، والتقسيم 10/10 عند ≥20 مثالاً.
+2. **الاختبار الحي النهائي** عند توصيل ADB: `bash scripts/ci/live_test.sh` ثم توثيق النتيجة (يتحقق من الترحيل 2→3 وعدم الأعطال).
+3. **مراقبة جودة نموذج 0.5B:** إن بقيت الإجابات ضعيفة حتى مع الاقتباس الحرفي/رفض الارتكاز، جرّب نموذجاً أكبر (1.5B/3B) أو اضبط `ragTopK`/حد السياق حسب الجهاز.
+4. **اختياري:** تشغيل `Release APK` workflow يدوياً للوسم `v3.4.0` لبناء APK/AAB رسمي ونشره GitHub Release (يتطلب تأكيد المستخدم لأنه ينشئ Release عاماً).
 5. **تحسينات مستقبلية محتملة:**
-   - استخراج PDF العربي المعكوس (يحتاج مكتبة/منهج RTL-OCR).
-   - بث RAG تدريجي وإيقاف التوليد الفوري (مذكوران أيضاً ضمن أولويات v3.3.1).
-   - وضع باكتيست تقني سريع بلا LLM (مقارنة بالوضع الكامل).
+   - استخراج PDF العربي المعكوس (يحتاج مكتبة/منهج RTL-OCR) — `sortByPosition` يحسّن بعض الحالات فقط.
+   - مزيد من تحسينات سرعة التوليد (إيقاف مبكر، حد رموز ديناميكي) وربط الوضع الدلالي بكاش تمثيلات دائم لمقاطع المعرفة.
    - ترقية إصدارات الأكشنات في سير العمل (Node 24)، وتعميم `DatabaseMigrationTest` لسلسلة مخططات ديناميكية، واختبار حي لواجهة التشخيص عبر uiautomator.
 
 ---
 
 ## 16) سجل الأدلة السريع
 
-- آخر إيداع كود: `fc0fa29` — ثم إيداعات توثيق ذاكرة v3.3.1 وتقارير الاختبار (`docs/TEST_REPORT_v3.3.0.md` و`docs/TEST_REPORT_v3.3.1.md`)؛ لا تعديلات كود بعد `fc0fa29`.
+- إيداعات v3.4.0 (الكود): `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → إيداع رفع الإصدار 3.4.0 (19) والتوثيق.
 - الاختبار العملي v3.3.1 (2026-12-26): `docs/TEST_REPORT_v3.3.1.md` — نسخة مثبّتة 3.3.1 (18)، RAG مفعّل، 12 مقطعاً مفهرساً، معلم متوافق مع OpenAI (192/200 متبقٍ)، اختبار الاستيعاب 33%، أهم المشكلات: RAG (قصّ 600 حرف/تقطيع 4000 حرف/استرجاع دلالي 0.65/تطبيع `وCHoCH`)، ضعف نموذج 0.5B، بطء 56–209 ثانية للرد، جودة أمثلة المعلم 0.50 ثابتة وval < 10.
-- إيداعات v3.3.1: `4efa957`, `79b4c58`, `88f1f5c`, `4084e69`, `a5b7632`, `fc0fa29`.
-- CI: run `51865816574` success للالتزام `fc0fa29` — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574 (5د 53ث).
-- APK v3.3.1: `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` — 106 MB — `versionName 3.3.1`, `versionCode 18` — SHA-256 `a9e88a588a3afb09521bed4e5e17c58cca9d89546e1b567554db53af0736c569`.
-- اختبارات محلية: 152/152 في 17 فئة (آخر تشغيل ناجح 2026-12-25).
+- إصلاحات v3.4.0: `docs/FIXES_v3.4.0.md` — تعالج الأولويات الست + الباكتيست التقني؛ RAG 480/60/600 و1400/3000 وBM25/اقتباس حرفي/ارتكاز 0.20؛ بث وإلغاء أصلي؛ معلم ببوابة جودة وتقسيم 10/10 عند ≥20؛ حالة معلم موحّدة وتخصص في البرومبتات.
+- إيداعات v3.3.1 (مرجعي): `4efa957`, `79b4c58`, `88f1f5c`, `4084e69`, `a5b7632`, `fc0fa29`.
+- CI: run `51888802835` success للالتزام `cb841bb` (3د42ث، JNI/CMake الجديد) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835؛ run `51865816574` success للالتزام `fc0fa29` (5د 53ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574.
+- APK v3.4.0: يُحدَّث بعد نجاح CI النهائي وتنزيل الـ Artifact (المساران: مجلد العمل و`/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk`).
+- APK v3.3.1 (مرجعي): `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` — 106 MB — `versionName 3.3.1`, `versionCode 18` — SHA-256 `a9e88a588a3afb09521bed4e5e17c58cca9d89546e1b567554db53af0736c569`.
+- اختبارات محلية: **164/164** في 18 فئة (آخر تشغيل ناجح 2026-12-26).
 - حراس: `✓ حارس مخطط Room نجح: الإصدار 3، الترحيلات [(2, 3)]، العبارات 4`؛ `OK: training assets, synthetic dataset validation, automation self-test`.
-- مخطط Room: `2.json` hash `5732f4cff1a43c679fb6928a2349c141` → `3.json` hash `8af0464adf739905ef10ca95d451b3fd` (بلا تغيير في v3.3.1).
+- مخطط Room: `2.json` hash `5732f4cff1a43c679fb6928a2349c141` → `3.json` hash `8af0464adf739905ef10ca95d451b3fd` (بلا تغيير في v3.3.1 وv3.4.0).

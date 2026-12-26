@@ -10,8 +10,8 @@ android {
         applicationId = "com.ainucleus.studio"
         minSdk = 29
         targetSdk = 34
-        versionCode = 18
-        versionName = "3.3.1"
+        versionCode = 19
+        versionName = "3.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
