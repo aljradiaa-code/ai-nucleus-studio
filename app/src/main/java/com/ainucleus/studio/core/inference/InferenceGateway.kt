@@ -90,9 +90,16 @@ class InferenceGateway(
         messages: List<Pair<String, String>>,
         maxTokens: Int = 256,
         temperature: Float = 0.7f,
-        priority: InferencePriority = InferencePriority.CHAT
+        priority: InferencePriority = InferencePriority.CHAT,
+        onToken: ((String) -> Unit)? = null
     ): String = submit(InferenceOperation.CHAT, priority) {
-        engine.chat(messages, maxTokens, temperature)
+        if (onToken != null) engine.chatStream(messages, maxTokens, temperature, onToken)
+        else engine.chat(messages, maxTokens, temperature)
+    }
+
+    /** يطلب من المحرك إيقاف التوليد الجاري (تعاوني). */
+    fun requestStop() {
+        try { engine.requestStop() } catch (_: Throwable) {}
     }
 
     suspend fun embed(

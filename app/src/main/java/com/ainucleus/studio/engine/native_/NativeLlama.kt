@@ -65,6 +65,7 @@ class NativeLlama private constructor() {
         @JvmStatic external fun nativeLoad(path: String, ctxLen: Int, threads: Int): Boolean
         @JvmStatic external fun nativeGenerate(prompt: String, maxTokens: Int, temp: Float, topP: Float): String
         @JvmStatic external fun nativeGenerateStream(prompt: String, maxTokens: Int, temp: Float, topP: Float, callback: kotlin.jvm.functions.Function1<String, Any?>): Int
+        @JvmStatic external fun nativeRequestStop()
         @JvmStatic external fun nativeApplyChatTemplate(jsonMessages: String): String
         @JvmStatic external fun nativeEmbed(text: String): FloatArray?
         @JvmStatic external fun nativeCountTokens(text: String): Int
@@ -91,6 +92,34 @@ class NativeLlama private constructor() {
         fun generate(prompt: String, maxTokens: Int, temp: Float, topP: Float): String {
             if (!_nativeAvailable) return "[native not available]"
             return try { nativeGenerate(prompt, maxTokens, temp, topP) } catch (e: Throwable) { Log.e(TAG, "generate failed", e); "[error]" }
+        }
+
+        /** توليد بثّي: يستدعي [onToken] لكل قطعة نصية مكتملة UTF-8 ويعيد النص الكامل. */
+        fun generateStream(prompt: String, maxTokens: Int, temp: Float, topP: Float, onToken: (String) -> Unit): String {
+            if (!_nativeAvailable) return "[native not available]"
+            val sb = StringBuilder()
+            return try {
+                val callback = object : kotlin.jvm.functions.Function1<String, Any?> {
+                    override fun invoke(piece: String): Any? {
+                        if (piece.isNotEmpty()) {
+                            sb.append(piece)
+                            try { onToken(piece) } catch (_: Throwable) {}
+                        }
+                        return null
+                    }
+                }
+                nativeGenerateStream(prompt, maxTokens, temp, topP, callback)
+                sb.toString()
+            } catch (e: Throwable) {
+                Log.e(TAG, "generateStream failed", e)
+                sb.toString().ifEmpty { "[error]" }
+            }
+        }
+
+        /** يطلب إيقاف التوليد الجاري (تعاوني). */
+        fun requestStop() {
+            if (!_nativeAvailable) return
+            try { nativeRequestStop() } catch (e: Throwable) { Log.e(TAG, "requestStop failed", e) }
         }
 
         /**

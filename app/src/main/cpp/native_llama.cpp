@@ -10,6 +10,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 #include <fcntl.h>
 #include <unistd.h>
 #ifdef __ANDROID__
@@ -89,6 +90,7 @@ namespace {
     };
     std::unique_ptr<ModelState> g_state;
     std::mutex g_mutex; // يمنع التزامن (توليد + فهرسة) الذي كان يسبب انهيار SIGSEGV
+    std::atomic<bool> g_stop_requested{false}; // إلغاء تعاوني للتوليد الجاري من زر الإيقاف
 
     // سجل آخر التوكنات لعقوبة التكرار
     std::vector<llama_token> g_last_tokens;
@@ -189,7 +191,8 @@ namespace {
                      std::function<void(const std::string&)> on_token) {
         const int n_ctx = llama_n_ctx(ctx);
         int budget = max_tokens > 0 ? max_tokens : 256;
-        if (budget > 512) budget = 512;
+        if (budget > 1024) budget = 1024;
+        g_stop_requested.store(false);
 
         // قطع البرومبت إن تجاوز سعة السياق مع الاحتفاظ ببدايته (BOS + template)
         std::vector<llama_token> tokens = tokenize_text(model, prompt, true, n_ctx - budget - 4);
@@ -204,6 +207,7 @@ namespace {
 
         int generated = 0;
         for (int i = 0; i < budget; i++) {
+            if (g_stop_requested.load()) { g_stop_requested.store(false); break; }
             llama_token next = sample_next(ctx, model, temp, top_p, g_last_tokens);
             if (next < 0) break; // فشل آمن بدل الانهيار
             if (next == llama_token_eos(model)) break;
@@ -397,6 +401,11 @@ Java_com_ainucleus_studio_engine_native_1_NativeLlama_nativeGenerate(JNIEnv* env
     return env->NewStringUTF(output.c_str());
 }
 
+JNIEXPORT void JNICALL
+Java_com_ainucleus_studio_engine_native_1_NativeLlama_nativeRequestStop(JNIEnv*, jclass) {
+    g_stop_requested.store(true);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_ainucleus_studio_engine_native_1_NativeLlama_nativeGenerateStream(JNIEnv* env, jclass, jstring jprompt, jint max_tokens, jfloat temp, jfloat top_p, jobject callback) {
     if (!g_state || !g_state->ctx_gen || !g_state->model) return 0;
@@ -406,12 +415,44 @@ Java_com_ainucleus_studio_engine_native_1_NativeLlama_nativeGenerateStream(JNIEn
     int generated = 0;
     try {
         std::lock_guard<std::mutex> lock(g_mutex);
-        generated = run_generate(g_state->model, g_state->ctx_gen, prompt, max_tokens, temp, top_p,
-            [env, callback, cb_invoke](const std::string& piece) {
-                jstring jpiece = env->NewStringUTF(piece.c_str());
+        // تجميع بايتات UTF-8 غير المكتملة قبل إرسالها إلى Java (تقطيع التوكنات يقطع الحروف العربية/الرموز)
+        std::string pending;
+        auto flush_pending = [&](bool force) {
+            if (pending.empty()) return;
+            size_t valid = pending.size();
+            {
+                size_t i = pending.size();
+                while (i > 0 && (((unsigned char)pending[i - 1] & 0xC0) == 0x80)) i--;
+                if (i > 0) {
+                    unsigned char lead = (unsigned char)pending[i - 1];
+                    size_t need = 1;
+                    if (lead >= 0xF0) need = 4;
+                    else if (lead >= 0xE0) need = 3;
+                    else if (lead >= 0xC0) need = 2;
+                    size_t have = pending.size() - (i - 1);
+                    if (have < need) valid = i - 1;
+                } else {
+                    valid = 0;
+                }
+            }
+            if (valid == 0) {
+                if (force) pending.clear();
+                return;
+            }
+            std::string chunk = pending.substr(0, valid);
+            pending.erase(0, valid);
+            jstring jpiece = env->NewStringUTF(chunk.c_str());
+            if (jpiece) {
                 env->CallObjectMethod(callback, cb_invoke, jpiece);
                 env->DeleteLocalRef(jpiece);
+            }
+        };
+        generated = run_generate(g_state->model, g_state->ctx_gen, prompt, max_tokens, temp, top_p,
+            [&](const std::string& piece) {
+                pending += piece;
+                flush_pending(false);
             });
+        flush_pending(true);
     } catch (const std::exception& e) {
         LOGE("generateStream exception: %s", e.what());
     } catch (...) {

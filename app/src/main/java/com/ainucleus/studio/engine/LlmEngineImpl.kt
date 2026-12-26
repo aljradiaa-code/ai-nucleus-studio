@@ -78,7 +78,7 @@ class LlmEngineImpl : LlmEngine {
             // نماذج Instruct لا تعطي رداً سليماً بدون قالب (سبب الردود المشوهة سابقاً)
             val templated = wrapSinglePrompt(prompt)
             Log.i(TAG, "generating, prompt length=${templated.length}, maxTokens=$maxTokens")
-            val result = NativeLlama.generate(templated, maxTokens.coerceAtMost(512), temperature, 0.95f)
+            val result = NativeLlama.generate(templated, maxTokens.coerceAtMost(1024), temperature, 0.95f)
             val cleaned = stripTemplateTokens(result)
             if (cleaned.isBlank() || cleaned == "[error]") {
                 Log.e(TAG, "generate returned empty or error")
@@ -100,13 +100,42 @@ class LlmEngineImpl : LlmEngine {
         return try {
             val templated = applyTemplate(messages)
             Log.i(TAG, "chat: ${messages.size} messages, templated length=${templated.length}")
-            val result = NativeLlama.generate(templated, maxTokens.coerceAtMost(512), temperature, 0.95f)
+            val result = NativeLlama.generate(templated, maxTokens.coerceAtMost(1024), temperature, 0.95f)
             val cleaned = stripTemplateTokens(result)
             if (cleaned.isBlank() || cleaned == "[error]") "[خطأ في التوليد]" else cleaned
         } catch (e: Throwable) {
             Log.e(TAG, "chat failed: ${e.javaClass.name}: ${e.message}", e)
             "[خطأ: ${e.message}]"
         }
+    }
+
+    override fun chatStream(messages: List<Pair<String, String>>, maxTokens: Int, temperature: Float, onToken: (String) -> Unit): String {
+        if (!loaded) return "[النموذج غير محمّل — اضغط تشغيل أولاً]"
+        if (!NativeLlama.isAvailable()) return "[رد رمزي — المكتبة الأصلية غير متوفرة]"
+        return try {
+            val templated = applyTemplate(messages)
+            Log.i(TAG, "chatStream: ${messages.size} messages, templated length=${templated.length}, maxTokens=$maxTokens")
+            val raw = StringBuilder()
+            var emitted = ""
+            val result = NativeLlama.generateStream(templated, maxTokens.coerceAtMost(1024), temperature, 0.95f) { piece ->
+                raw.append(piece)
+                val cleaned = stripTemplateTokens(raw.toString())
+                if (cleaned.length > emitted.length && cleaned.startsWith(emitted)) {
+                    val delta = cleaned.substring(emitted.length)
+                    emitted = cleaned
+                    if (delta.isNotEmpty()) onToken(delta)
+                }
+            }
+            val cleaned = stripTemplateTokens(result)
+            if (cleaned.isBlank() || cleaned == "[error]") "[خطأ في التوليد]" else cleaned
+        } catch (e: Throwable) {
+            Log.e(TAG, "chatStream failed: ${e.javaClass.name}: ${e.message}", e)
+            "[خطأ: ${e.message}]"
+        }
+    }
+
+    override fun requestStop() {
+        try { if (NativeLlama.isAvailable()) NativeLlama.requestStop() } catch (e: Throwable) { Log.e(TAG, "requestStop failed", e) }
     }
 
     /** يبني JSON للرسائل ويستدعي قالب المحادثة الأصلي من ملف GGUF */
