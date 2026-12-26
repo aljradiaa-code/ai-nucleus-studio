@@ -67,6 +67,27 @@ class ScientificEvalTest {
     }
 
     @Test
+    fun minValAndTrainThresholdsFollowScientificGate() {
+        // أقل من 20 مثالاً: حد أدنى رمزي 1 (لا تقييم/تصدير برسالة val غير كافية)
+        assertEquals(0, ScientificSplit.minValFor(0))
+        assertEquals(0, ScientificSplit.minValFor(1))
+        assertEquals(1, ScientificSplit.minValFor(2))
+        assertEquals(1, ScientificSplit.minValFor(19))
+        assertEquals(1, ScientificSplit.minTrainFor(19))
+        assertEquals(1, ScientificSplit.minTrainFor(2))
+        // ≥ 20 مثالاً: بوابة علمية val ≥ 10 وtrain ≥ 10
+        assertEquals(10, ScientificSplit.minValFor(20))
+        assertEquals(10, ScientificSplit.minTrainFor(20))
+        assertEquals(10, ScientificSplit.minValFor(200))
+
+        // تقسيم 20 مثالاً مستقلاً بحدود 10/10 يحقق val ≥ 10 وtrain ≥ 10
+        val keys = (0 until 20).map { "text:$it" }
+        val splits = ScientificSplit.assign(keys, 0.1f, ScientificSplit.minValFor(20), ScientificSplit.minTrainFor(20))
+        assertTrue(splits.count { it == "val" } >= 10)
+        assertTrue(splits.count { it == "train" } >= 10)
+    }
+
+    @Test
     fun auditFailsWhenSampleSizeInsufficient() {
         val few = List(4) { ScientificSplit.ExampleInfo("س$it", "ج", if (it < 2) "train" else "val", sourceChunkId = it.toLong()) }
         val audit = ScientificSplit.audit(few, 10, 10)

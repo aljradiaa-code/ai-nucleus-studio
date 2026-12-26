@@ -148,7 +148,8 @@ class DistillationService(
                         topic = unit.prompt,
                         count = askCount,
                         profile = request.profile,
-                        category = unit.category
+                        category = unit.category,
+                        subTopics = request.profile.subSpecializations
                     )
                 }
 
@@ -284,8 +285,8 @@ class DistillationService(
             val splits = ScientificSplit.assign(
                 keys = groupKeys,
                 valRatio = 0.1f,
-                minVal = if (examples.size >= 5) 1 else 0,
-                minTrain = if (examples.size >= 5) 1 else examples.size
+                minVal = ScientificSplit.minValFor(examples.size),
+                minTrain = ScientificSplit.minTrainFor(examples.size)
             )
             val withDs = examples.mapIndexed { i, ex -> ex.copy(datasetId = dsId, split = splits.getOrElse(i) { ex.split }) }
             dao.insertExamples(withDs)

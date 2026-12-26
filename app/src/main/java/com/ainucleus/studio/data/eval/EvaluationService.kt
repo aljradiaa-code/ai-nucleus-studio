@@ -143,6 +143,10 @@ class EvaluationService(
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): EvalResult = withContext(Dispatchers.IO) {
         val dao = app.database.trainingDao()
+        val auditNote = splitAuditBlockNote(datasetId)
+        if (auditNote != null) {
+            return@withContext EvalResult(0, 0, 0f, false, note = auditNote, sufficientSample = false)
+        }
         val valSet = dao.getApprovedBySplit(datasetId, "val")
         if (valSet.isEmpty()) {
             return@withContext EvalResult(0, 0, 0f, false, note = "لا توجد أمثلة تحقق (val). أعد تقسيم المجموعة أو اعتمد أمثلة أولاً.")
@@ -202,6 +206,10 @@ class EvaluationService(
         sampleLimit: Int = 25,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): EvalResult = withContext(Dispatchers.IO) {
+        val auditNote = splitAuditBlockNote(datasetId)
+        if (auditNote != null) {
+            return@withContext EvalResult(0, 0, 0f, false, note = auditNote, sufficientSample = false)
+        }
         val valSet = app.database.trainingDao().getApprovedBySplit(datasetId, "val")
             .filter { it.sourceChunkId != null || it.sourceDocId != null }
         if (valSet.isEmpty()) {
@@ -216,6 +224,26 @@ class EvaluationService(
             passed = r.recallAtK >= settings.minAccuracyGate,
             note = "Recall@$k = ${(r.recallAtK * 100).toInt()}% | MRR = ${"%.2f".format(r.mrr)}"
         )
+    }
+
+    /**
+     * بوابة التدقيق العلمي قبل التقييم: تمنع التقييم قبل val ≥ 10 وtrain ≥ 10 وبلا تسرّب.
+     * تعيد رسالة سبب المنع أو null عند الاجتياز.
+     */
+    private suspend fun splitAuditBlockNote(datasetId: Long): String? {
+        val approved = app.database.trainingDao().getApprovedExamples(datasetId)
+        val infos = approved.map {
+            com.ainucleus.studio.data.training.ScientificSplit.ExampleInfo(
+                prompt = it.prompt, response = it.response, split = it.split,
+                sourceChunkId = it.sourceChunkId, sourceDocId = it.sourceDocId,
+                isApproved = it.isApproved, isDuplicate = it.isDuplicate
+            )
+        }
+        val audit = com.ainucleus.studio.data.training.ScientificSplit.audit(infos)
+        return if (audit.ok) null else {
+            "بوابة التدقيق العلمي لم تجتز — لا يمكن التقييم قبل val ≥ ${com.ainucleus.studio.data.training.ScientificSplit.MIN_EVAL_SAMPLES} وtrain ≥ ${com.ainucleus.studio.data.training.ScientificSplit.MIN_TRAIN_SAMPLES} وبلا تسرّب: " +
+                audit.issues.joinToString("؛ ")
+        }
     }
 
     private suspend fun recordWeaknesses(modelId: Long, failures: List<EvalFailure>) {

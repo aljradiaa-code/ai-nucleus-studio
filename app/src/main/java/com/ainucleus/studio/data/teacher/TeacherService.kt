@@ -9,7 +9,11 @@ import com.ainucleus.studio.data.db.entity.TrainingExampleEntity
 import com.ainucleus.studio.data.settings.SettingsRepository
 import com.ainucleus.studio.data.settings.SpecializationProfile
 import com.ainucleus.studio.data.training.ArabicText
+import com.ainucleus.studio.data.training.DistillParser
 import com.ainucleus.studio.data.training.DistillPrompts
+import com.ainucleus.studio.data.training.QualityGate
+import com.ainucleus.studio.data.training.ScientificSplit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -157,22 +161,145 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
         throw IOException(TeacherErrorMessages.describe(lastError ?: IOException("فشل الاتصال بالمعلم")))
     }
 
-    /** توليد أمثلة تعليمية عامة (بدون مصدر) — يُستخدم في تبويب المعلم */
-    suspend fun generateExamples(topic: String, subTopics: List<String>, count: Int, category: String, profile: SpecializationProfile): List<TrainingExampleEntity> = withContext(Dispatchers.IO) {
-        val prompt = DistillPrompts.topicExamples(topic, count, profile, category)
-        val reply = chat(
-            listOf(ChatMessage("system", DistillPrompts.systemPrompt(profile)), ChatMessage("user", prompt)),
-            temperature = 0.6
-        )
-        val parsed = com.ainucleus.studio.data.training.DistillParser.parse(reply)
-        parsed.map {
-            TrainingExampleEntity(
-                modelId = profile.modelId, datasetId = 0L, category = it.category ?: category,
-                prompt = it.prompt, response = it.response, sourceRef = it.sourceRef,
-                teacherModel = settings.teacherModel, isApproved = false, qualityScore = 0.5f
-            )
+    /** الخطأ الناتج عن مهلة خدمة المعلم (سواء مباشرة أو ملفوفاً بعد وصف عربي). */
+    private fun isTimeoutError(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.any {
+            it is SocketTimeoutException || (it.message?.contains("مهلة") == true)
         }
+
+    /**
+     * توليد أمثلة تعليمية عامة (بدون مصدر) — يُستخدم في تبويب المعلم.
+     *  - دفعات صغيرة (≤ [BATCH_SIZE]) لتقليل احتمال انقطاع الطلب الطويل.
+     *  - بوابة جودة فعلية [QualityGate] (درجة/ارتكاز/لغة/تكرار) بدل درجة 0.50 ثابتة.
+     *  - عند المهلة: إعادة محاولة واحدة بطلب أصغر، ثم رسالة عربية واضحة عند الفشل.
+     */
+    suspend fun generateExamples(
+        topic: String,
+        subTopics: List<String>,
+        count: Int,
+        category: String,
+        profile: SpecializationProfile,
+        onProgress: (done: Int, total: Int, accepted: Int, rejected: Int) -> Unit = { _, _, _, _ -> }
+    ): List<TrainingExampleEntity> = withContext(Dispatchers.IO) {
+        if (topic.isBlank()) throw IllegalArgumentException("اكتب موضوع التوليد أولاً.")
+        val target = count.coerceIn(1, 100)
+        val system = DistillPrompts.systemPrompt(profile)
+        val existingPrompts = mutableListOf<String>()
+        val seenResponses = mutableSetOf<String>()
+        val out = mutableListOf<TrainingExampleEntity>()
+        var rejected = 0
+        var lastError: String? = null
+        var requests = 0
+        val maxBatches = (target + BATCH_SIZE - 1) / BATCH_SIZE + 2
+
+        fun buildPrompt(ask: Int) = DistillPrompts.topicExamples(topic, ask, profile, category, subTopics)
+
+        /** طلب دفعة مع إعادة محاولة واحدة بطلب أصغر عند المهلة فقط. */
+        suspend fun requestBatch(ask: Int): String {
+            val msgs = listOf(ChatMessage("system", system), ChatMessage("user", buildPrompt(ask)))
+            requests++
+            return try {
+                chat(msgs, temperature = 0.6, maxAttempts = 1)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                if (isTimeoutError(e)) {
+                    val smaller = maxOf(1, ask / 2)
+                    requests++
+                    try {
+                        val smallMsgs = listOf(ChatMessage("system", system), ChatMessage("user", buildPrompt(smaller)))
+                        chat(smallMsgs, temperature = 0.6, maxAttempts = 1)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e2: Throwable) {
+                        throw IOException("انتهت مهلة المعلم مرتين (طلب $ask ثم $smaller مثالاً). جرّب عدداً أقل أو جرّب لاحقاً.", e2)
+                    }
+                }
+                throw IOException(TeacherErrorMessages.describe(e), e)
+            }
+        }
+
+        while (out.size < target && requests < maxBatches * 2 + 1) {
+            if (!canAutoRequest()) {
+                lastError = "تم استهلاك ميزانية طلبات المعلم لهذه الجلسة ($maxRequestsPerSession)."
+                break
+            }
+            val ask = minOf(BATCH_SIZE, target - out.size)
+            val reply = try {
+                requestBatch(ask)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                lastError = e.message ?: TeacherErrorMessages.describe(e)
+                // خطأ غير قابل للتكرار (مفتاح/عنوان/نموذج): توقف فوراً
+                val fatal = lastError.contains("مفتاح") || lastError.contains("401") || lastError.contains("403") ||
+                    lastError.contains("404") || lastError.contains("ميزانية") || lastError.contains("غير صالح")
+                if (fatal) break
+                onProgress(requests, maxBatches, out.size, rejected)
+                continue
+            }
+            val parsed = DistillParser.parse(reply)
+            if (parsed.isEmpty()) {
+                rejected += ask
+                lastError = "رد المعلم لم يحوِ JSON صالحاً"
+                onProgress(requests, maxBatches, out.size, rejected)
+                continue
+            }
+            var acceptedInBatch = 0
+            for (raw in parsed) {
+                if (out.size >= target) break
+                val promptText = cleanExampleText(raw.prompt)
+                val responseText = cleanExampleText(raw.response)
+                if (promptText.isBlank() || responseText.isBlank()) { rejected++; acceptedInBatch++; continue }
+                val cat = raw.category?.trim()?.takeIf { it.isNotBlank() && it.length <= 60 } ?: category
+                val normResp = ArabicText.normalize(responseText)
+                if (normResp.isNotBlank() && !seenResponses.add(normResp)) { rejected++; acceptedInBatch++; continue }
+                val q = QualityGate.evaluate(
+                    prompt = promptText,
+                    response = responseText,
+                    sourceText = null, // أمثلة عامة بلا مصدر حرفي
+                    existingPrompts = existingPrompts,
+                    threshold = QUALITY_THRESHOLD,
+                    language = profile.language,
+                    category = cat
+                )
+                if (!q.accepted) { rejected++; acceptedInBatch++; continue }
+                existingPrompts.add(promptText)
+                val srcRef = raw.sourceRef?.trim()?.takeIf { it.isNotBlank() }
+                    ?: "توليد المعلم — ${topic.take(50)}"
+                out.add(
+                    TrainingExampleEntity(
+                        modelId = profile.modelId,
+                        datasetId = 0L,
+                        category = cat,
+                        prompt = promptText,
+                        response = responseText,
+                        sourceRef = srcRef,
+                        teacherModel = settings.teacherModel,
+                        isApproved = q.accepted,
+                        isDuplicate = false,
+                        qualityScore = q.score,
+                        grounded = q.grounded,
+                        qualityFlags = q.flags.joinToString(",").takeIf { it.isNotBlank() },
+                        split = q.split,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            // أي عنصر في الرد لم يُفحص بعد بلوغ الهدف يُحسب غير مستخدم
+            rejected += (parsed.size - acceptedInBatch).coerceAtLeast(0)
+            onProgress(out.size.coerceAtMost(target), target, out.size, rejected)
+        }
+        if (out.isEmpty()) {
+            val why = lastError ?: "لم يُقبل أي مثال من رد المعلم بعد بوابة الجودة ($rejected مرفوض)."
+            throw IOException("فشل توليد أمثلة المعلم: $why")
+        }
+        out
     }
+
+    /** تنظيف نص المثال من الفراغات الزائدة دون تغيير المعنى. */
+    private fun cleanExampleText(s: String): String =
+        s.replace(Regex("\\s+"), " ").trim()
 
     suspend fun saveDataset(modelId: Long, name: String, specialization: String, examples: List<TrainingExampleEntity>): Long = withContext(Dispatchers.IO) {
         val dao = app.database.trainingDao()
@@ -187,7 +314,8 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
             e.copy(
                 datasetId = dsId,
                 isDuplicate = dup,
-                isApproved = !dup && e.response.isNotBlank(),
+                // يُحترم اعتماد بوابة الجودة؛ الأمثلة غير المجتازة تُحفظ غير معتمدة ولا تدخل train/val
+                isApproved = !dup && e.isApproved && e.response.isNotBlank(),
                 updatedAt = System.currentTimeMillis()
             )
         }
@@ -195,12 +323,12 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
         val approvedIdx = cleaned.indices.filter { cleaned[it].isApproved }
         val keys = approvedIdx.map { idx ->
             val ex = cleaned[idx]
-            com.ainucleus.studio.data.training.ScientificSplit.sourceGroupKey(ex.sourceChunkId, ex.sourceDocId, ex.prompt, ex.category)
+            ScientificSplit.sourceGroupKey(ex.sourceChunkId, ex.sourceDocId, ex.prompt, ex.category)
         }
-        val splits = com.ainucleus.studio.data.training.ScientificSplit.assign(
+        val splits = ScientificSplit.assign(
             keys, valRatio = 0.1f,
-            minVal = if (approvedIdx.size >= 5) 1 else 0,
-            minTrain = if (approvedIdx.size >= 5) 1 else approvedIdx.size
+            minVal = ScientificSplit.minValFor(approvedIdx.size),
+            minTrain = ScientificSplit.minTrainFor(approvedIdx.size)
         )
         val splitByIndex = approvedIdx.mapIndexed { k, idx -> idx to splits.getOrElse(k) { "train" } }.toMap()
         val finalExamples = cleaned.mapIndexed { idx, e ->
@@ -208,8 +336,25 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
         }
         dao.insertExamples(finalExamples)
         refreshCounts(dsId, status = "ready")
+        val audit = ScientificSplit.audit(
+            finalExamples.map {
+                ScientificSplit.ExampleInfo(
+                    prompt = it.prompt, response = it.response, split = it.split,
+                    sourceChunkId = it.sourceChunkId, sourceDocId = it.sourceDocId,
+                    isApproved = it.isApproved, isDuplicate = it.isDuplicate
+                )
+            }
+        )
+        val trainC = finalExamples.count { it.isApproved && !it.isDuplicate && it.split == "train" }
+        val valC = finalExamples.count { it.isApproved && !it.isDuplicate && it.split == "val" }
+        val auditNote = if (audit.ok) "التدقيق العلمي ✓" else "⚠ تدقيق علمي: ${audit.issues.joinToString("؛ ")}"
         app.database.evolutionDao().insert(
-            EvolutionLogEntity(modelId = modelId, eventType = "dataset_created", title = "Dataset: $name", description = "${cleaned.count { !it.isDuplicate }} مثال")
+            EvolutionLogEntity(
+                modelId = modelId,
+                eventType = "dataset_created",
+                title = "Dataset: $name",
+                description = "${cleaned.count { !it.isDuplicate }} مثال (معتمد ${approvedIdx.size} — train $trainC / val $valC) — $auditNote"
+            )
         )
         dsId
     }
@@ -227,12 +372,22 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
      * المعلم كمصدر تغذية معرفية محلية (RAG):
      * يجلب استراتيجيات/معرفة من المعلم الخارجي → تُقطّع وتُخزَّن في قاعدة معرفة النموذج المحلي.
      */
-    suspend fun fetchKnowledge(modelId: Long, topic: String, count: Int = 3): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun fetchKnowledge(
+        modelId: Long,
+        topic: String,
+        count: Int = 3,
+        profile: SpecializationProfile? = null
+    ): Result<Int> = withContext(Dispatchers.IO) {
         try {
-            val prompt = """أنت خبير تداول ومحلل مالي. اكتب $count فقرات معرفية عملية ومركزة حول: "$topic".
-كل فقرة يجب أن تكون درساً أو استراتيجية قابلة للتطبيق (قواعد الدخول/الخروج/إدارة المخاطر/نمط سلوك السعر).
+            if (topic.isBlank()) return@withContext Result.failure(IllegalArgumentException("اكتب موضوع المعرفة أولاً."))
+            val domain = profile?.domain?.takeIf { it.isNotBlank() } ?: "المجال المحدد"
+            val subs = profile?.subSpecializations?.takeIf { it.isNotEmpty() }
+                ?.let { " (${it.joinToString("، ")})" } ?: ""
+            val language = profile?.language?.takeIf { it.isNotBlank() } ?: "Arabic"
+            val prompt = """أنت خبير في $domain$subs. اكتب $count فقرات معرفية عملية ومركزة حول: "$topic".
+كل فقرة يجب أن تكون درساً أو قاعدة قابلة للتطبيق (مفاهيم/شروط/أخطاء شائعة/تطبيق عملي).
 افصل بين الفقرات بالسطر --- وحده.
-اكتب بالعربية الفصحى الموجزة، بدون مقدمات، بدون ماركداون، مباشرة المحتوى."""
+اكتب باللغة $language بأسلوب موجز، بدون مقدمات، بدون ماركداون، مباشرة المحتوى."""
             val reply = chat(listOf(ChatMessage("user", prompt)))
             if (reply.isBlank()) return@withContext Result.failure(IllegalStateException("رد فارغ من المعلم"))
             val knowledgeDao = app.database.knowledgeDao()
@@ -244,7 +399,7 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
                     title = topic.take(80), pageCount = 1, totalChunks = 0, status = "extracted"
                 )
                 val docId = knowledgeDao.insertDocument(doc)
-                val pieces = chunkText(part)
+                val pieces = chunkText(part, target = 480)
                 val chunks = pieces.mapIndexed { i, p ->
                     com.ainucleus.studio.data.db.entity.ChunkEntity(
                         modelId = modelId, documentId = docId, chunkIndex = i, content = p,
@@ -256,15 +411,17 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
                 knowledgeDao.updateDocument(doc.copy(id = docId, totalChunks = chunks.size, status = "extracted", processedAt = System.currentTimeMillis()))
                 stored++
             }
-            app.database.evolutionDao().insert(EvolutionLogEntity(modelId = modelId, eventType = "teacher_knowledge", title = "تغذية من المعلم: ${topic.take(50)}", description = "خُزّنت $stored وحدة معرفية في قاعدة المعرفة المحلية"))
+            app.database.evolutionDao().insert(EvolutionLogEntity(modelId = modelId, eventType = "teacher_knowledge", title = "تغذية من المعلم: ${topic.take(50)}", description = "خُزّنت $stored وحدة معرفية في قاعدة المعرفة المحلية (تقطيع 480 حرفاً)"))
             Result.success(stored)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.e(TAG, "fetchKnowledge failed", e)
             Result.failure(e)
         }
     }
 
-    private fun chunkText(text: String, target: Int = 900): List<String> {
+    private fun chunkText(text: String, target: Int = 480): List<String> {
         if (text.length <= target) return listOf(text)
         val out = mutableListOf<String>(); val sb = StringBuilder()
         for (word in text.split(" ")) {
@@ -275,5 +432,9 @@ class TeacherService(private val app: AIApplication, private val settings: Setti
         return out
     }
 
-    companion object { private const val TAG = "TeacherService" }
+    companion object {
+        private const val TAG = "TeacherService"
+        const val BATCH_SIZE = 5
+        const val QUALITY_THRESHOLD = 0.6f
+    }
 }

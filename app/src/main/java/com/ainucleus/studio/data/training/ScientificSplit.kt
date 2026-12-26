@@ -33,6 +33,26 @@ object ScientificSplit {
         val issues: List<String>
     )
 
+    /**
+     * الحد الأدنى العلمي لـ val وفق حجم المجموعة المعتمدة:
+     *  - ≥ 20 مثالاً: val ≥ 10 (وtrain ≥ 10) — بوابة التقييم/التصدير.
+     *  - < 20: val ≥ 1 إن أمكن (لا يمكن بلوغ 10 دون 20 مثالاً، وتبقى البوابة مغلقة حتى تكبر المجموعة).
+     */
+    fun minValFor(approvedCount: Int): Int = when {
+        approvedCount <= 0 -> 0
+        approvedCount >= MIN_EVAL_SAMPLES + MIN_TRAIN_SAMPLES -> MIN_EVAL_SAMPLES
+        approvedCount >= 2 -> 1
+        else -> 0
+    }
+
+    /** الحد الأدنى العلمي لـ train وفق حجم المجموعة المعتمدة (10 عند ≥ 20 مثالاً، وإلا 1 على الأقل). */
+    fun minTrainFor(approvedCount: Int): Int = when {
+        approvedCount <= 0 -> 0
+        approvedCount >= MIN_EVAL_SAMPLES + MIN_TRAIN_SAMPLES -> MIN_TRAIN_SAMPLES
+        approvedCount >= 2 -> 1
+        else -> approvedCount
+    }
+
     /** مفتاح التجميع: المصدر الحرفي إن وُجد، وإلا السؤال/التصنيف كمثال مستقل. */
     fun sourceGroupKey(
         sourceChunkId: Long?,

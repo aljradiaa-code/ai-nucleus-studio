@@ -54,6 +54,11 @@ class TrainingRepository(private val app: AIApplication) {
         val ds = dao.getDataset(dsId) ?: error("Dataset غير موجود")
         val examples = dao.getApprovedExamples(dsId)
         require(examples.isNotEmpty()) { "لا توجد أمثلة معتمدة للتصدير" }
+        val audit = auditDataset(dsId)
+        require(audit.ok) {
+            "لا يمكن التصدير قبل اجتياز التدقيق العلمي (val ≥ ${ScientificSplit.MIN_EVAL_SAMPLES}، train ≥ ${ScientificSplit.MIN_TRAIN_SAMPLES}، بلا تسرّب): " +
+                audit.issues.joinToString("؛ ")
+        }
         val dir = File(app.filesDir, "exports").apply { mkdirs() }
         val safeFormat = if (format.equals("chatml", true)) "chatml" else "jsonl"
         val file = File(dir, "dataset_${ds.id}_$safeFormat.jsonl")
@@ -112,10 +117,13 @@ class TrainingRepository(private val app: AIApplication) {
         var ds = dao.getDataset(dsId) ?: error("Dataset غير موجود")
         var approved = dao.getApprovedExamples(dsId)
         require(approved.isNotEmpty()) { "لا توجد أمثلة معتمدة. ولّد أمثلة أو اعتمدها أولاً." }
-        // تقسيم علمي حتمي حسب المصدر قبل كل تصدير: حد أدنى 10/10 عند كفاية الأمثلة (≥ 20)
-        val minVal = if (approved.size >= ScientificSplit.MIN_EVAL_SAMPLES + ScientificSplit.MIN_TRAIN_SAMPLES) ScientificSplit.MIN_EVAL_SAMPLES else 1
-        val minTrain = if (approved.size >= ScientificSplit.MIN_EVAL_SAMPLES + ScientificSplit.MIN_TRAIN_SAMPLES) ScientificSplit.MIN_TRAIN_SAMPLES else 1
-        regenerateSplit(dsId, valRatio = 0.1f, minVal = minVal, minTrain = minTrain)
+        // تقسيم علمي حتمي حسب المصدر قبل كل تصدير: val ≥ 10 وtrain ≥ 10 عند ≥ 20 مثالاً
+        regenerateSplit(dsId, valRatio = 0.1f)
+        val audit = auditDataset(dsId)
+        require(audit.ok) {
+            "لا يمكن تصدير حزمة التدريب قبل اجتياز التدقيق العلمي (val ≥ ${ScientificSplit.MIN_EVAL_SAMPLES}، train ≥ ${ScientificSplit.MIN_TRAIN_SAMPLES}، بلا تسرّب): " +
+                audit.issues.joinToString("؛ ")
+        }
         approved = dao.getApprovedExamples(dsId)
         ds = dao.getDataset(dsId) ?: ds
         val valSet = approved.filter { it.split == "val" }
