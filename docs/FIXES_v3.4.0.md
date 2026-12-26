@@ -34,7 +34,8 @@
   - جديد/موسّع: `TechnicalSignalEngineTest` (6 اختبارات: EMA/RSI/ATR، إشارة طويلة/قصيرة، حدود البيانات، الثبات)، `RagLogicTest` (+2)، `ChunkerTest` (+2: تطبيع الأشكال العربية والفقرات)، `DistillationLogicTest` (+1: فصل `وCHoCH`)، `ScientificEvalTest` (+1: حدود `minValFor/minTrainFor`).
 - **حارس Room:** `python3 scripts/ci/verify_room_schema.py` → ناجح (الإصدار 3، الترحيلات `[(2, 3)]`، 4 عبارات) — لم يتغير المخطط.
 - **أصول التدريب:** `python3 scripts/training/validate_training_assets.py` → ناجح.
-- **CI الرسمي:** تشغيل `ci.yml` على `main` بعد الدفع (اختبارات الوحدة + حارس المخطط + بناء APK مع NDK/CMake/JNI الجديد).
+- **CI الرسمي:** Run `51890458382` **نجح** للالتزام `36b0522` (https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51890458382) — وظيفة التدريب/الأصول 10ث، وظيفة الأندرويد 6د14ث (اختبارات الوحدة 164/164 + حارس المخطط + بناء `app-debug.apk` مع NDK/CMake/JNI الجديد).
+- **APK الرسمي v3.4.0 (19):** 110,335,210 بايت (105.2 MiB) · SHA-256 `1cb07bc14d45ac306e55c0e06bb60cc81f9bd51969811706ac3687ff043a32de` · `aapt2` يؤكد `versionCode='19' versionName='3.4.0'` · `lib/arm64-v8a/libainucleus_jni.so` (62,048 بايت) يتضمن `nativeGenerateStream` و`nativeRequestStop` · منزَّل في `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.4.0-debug.apk` و`/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk`.
 - **نواقص بيئة الاختبار:** الاختبار الحي على الجهاز (`scripts/ci/live_test.sh`) ما زال متوقفاً على ADB/Shizuku/root غير المتوفرة؛ لم يُختبر نموذج 0.5B ميدانياً بعد التعديلات، لذا يبقى اختبار جودة الإجابات والتقطيع على كتاب حقيقي مطلوباً عند توفر جهاز/بيانات.
 
 ---
@@ -47,4 +48,5 @@
 - `24f7e29` fix(teacher): quality-gate teacher examples and enforce scientific split gates
 - `b7355a8` feat(ui): stream chat with sources, teacher status card and profile-aware prompts
 - `cb841bb` fix(rag): add dense retrieval toggle in settings and normalization boundary test
-- ثم إيداع رفع الإصدار 3.4.0 (19) وتحديث التوثيق.
+- `36b0522` fix(version): bump to 3.4.0 and document RAG, streaming, technical backtest and teacher fixes
+- ثم إيداع توثيق CI/APK النهائي.

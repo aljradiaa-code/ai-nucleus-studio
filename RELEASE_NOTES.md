@@ -31,6 +31,8 @@
 ### الاختبارات والتحقق
 - **164 اختبار وحدة ناجحاً (18 فئة)** — 12 اختباراً جديداً: `TechnicalSignalEngineTest` (6)، إضافات `RagLogicTest` (+2)، `ChunkerTest` (+2)، `DistillationLogicTest` (+1)، `ScientificEvalTest` (+1).
 - حارس مخطط Room: ناجح (الإصدار 3، الترحيلات `[(2, 3)]`، بلا تغيير مخطط)؛ فحص أصول التدريب والأتمتة: ناجح.
+- **CI الرسمي:** Run `51890458382` نجح للالتزام `36b0522` (164 اختباراً + حارس المخطط + بناء APK مع NDK/CMake/JNI الجديد).
+- **APK الرسمي:** `/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk` ونسخة في مجلد العمل — 110,335,210 بايت (105.2 MiB) — `versionCode 19` / `versionName 3.4.0` — SHA-256 `1cb07bc14d45ac306e55c0e06bb60cc81f9bd51969811706ac3687ff043a32de`.
 - التقرير المفصّل: `docs/FIXES_v3.4.0.md` (مطابقة أولويات تقرير v3.3.1 بالتنفيذ).
 
 ---

@@ -4,11 +4,14 @@
 
 ## الحالة الحالية (آخر تحديث: 2026-12-26)
 - **الإصدار:** `3.4.0` (`versionCode 19`) — فوق المراحل 0–6 وإصلاحات v3.3.1، مع إصلاح RAG والبث/الإلغاء والباكتيست التقني وبوابة المعلم والتقسيم والتخصص.
-- **آخر إيداع كود:** إيداعات v3.4.0: `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → إيداع رفع الإصدار 3.4.0 (19) والتوثيق. المستودع:
+- **آخر إيداع كود:** إيداعات v3.4.0: `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → `36b0522 fix(version): bump to 3.4.0 and document RAG, streaming, technical backtest and teacher fixes` → إيداع توثيق CI/APK النهائي. المستودع:
   `https://github.com/aljradiaa-code/ai-nucleus-studio.git`
-- **CI الرسمي على GitHub:** run `51888802835` **نجح** (`success`) للالتزام `cb841bb` — 164 اختبار وحدة (18 فئة) + حارس مخطط Room + بناء `app-debug.apk` بـ NDK/CMake/JNI الجديد (3د42ث).
-  https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835
-- **APK النهائي للإصدار 3.4.0:** يُحدَّث بعد نجاح CI النهائي لإيداع رفع الإصدار وتنزيل الـ Artifact إلى مجلد العمل و`/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk`. (APK v3.3.1 القديم ما زال متاحاً.)
+- **CI الرسمي على GitHub:** run `51890458382` **نجح** (`success`) للالتزام `36b0522` — 164 اختبار وحدة (18 فئة) + حارس مخطط Room + بناء `app-debug.apk` بـ NDK/CMake/JNI الجديد (التدريب 10ث، الأندرويد 6د14ث).
+  https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51890458382
+- **APK النهائي للإصدار 3.4.0 (19):**
+  - `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.4.0-debug.apk`
+  - `/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk` (للتثبيت اليدوي فوق 3.3.1)
+  - 110,335,210 بايت (105.2 MiB) · SHA-256: `1cb07bc14d45ac306e55c0e06bb60cc81f9bd51969811706ac3687ff043a32de` · `libainucleus_jni.so` 62,048 بايت يتضمن `nativeGenerateStream` و`nativeRequestStop` (APK v3.3.1 القديم ما زال متاحاً).
 - **تقرير الإصلاحات v3.4.0:** `docs/FIXES_v3.4.0.md` — مطابقة أولويات تقرير v3.3.1: RAG 480/60/600 وسياق 1400/3000 وBM25 معجمي أولاً (دلالي اختياري) واقتباس حرفي ورفض ارتكاز <0.20؛ بث رموز وإلغاء ذرّي أصلي؛ باكتيست تقني حتمي بلا LLM مع سقف استدعاءات لوضع LLM؛ بوابة جودة للمعلم ودفعات ≤5 وإعادة محاولة مهلة وتقسيم 10/10 عند ≥20 معتمداً؛ حالة معلم موحّدة وتخصص في البرومبتات.
 - **الاختبارات المحلية:** 18 فئة، **164 اختباراً، 0 فشل/خطأ**؛ حارس Room ناجح (الإصدار 3، بلا تغيير مخطط)؛ أصول التدريب ناجحة.
 - **المتبقي:** تثبيت APK v3.4.0 يدوياً وإعادة الاختبار العملي على كتاب حقيقي (RAG/البث/الباكتيست التقني/المعلم)؛ الاختبار الحي النهائي (`scripts/ci/live_test.sh`) — يتوقف على ADB/Shizuku/root (غير متوفرة)؛ تحسينات اختيارية (PDF عربي معكوس، نموذج أكبر من 0.5B عند الحاجة، كاش تمثيلات دائم).

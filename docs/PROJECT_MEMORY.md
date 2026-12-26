@@ -27,17 +27,17 @@
 |---|---|
 | الإصدار | **3.4.0** — `versionCode 19` (`app/build.gradle.kts`) |
 | الفرع | `main` متزامن مع `origin/main` (0 ahead / 0 behind) |
-| آخر إيداع كود | إيداعات v3.4.0: `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → إيداع رفع الإصدار 3.4.0 وتحديث التوثيق |
+| آخر إيداع كود | إيداعات v3.4.0: `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → `36b0522 fix(version): bump to 3.4.0 and document RAG, streaming, technical backtest and teacher fixes` → إيداع توثيق CI/APK النهائي |
 | المستودع | `https://github.com/aljradiaa-code/ai-nucleus-studio.git` · `gh` مسجّل باسم `aljradiaa-code` (scopes: gist, read:org, repo, workflow) |
 | حالة المراحل | **0–6 منجزة** وفق الجدول الزمني المحدّث + إصلاحات v3.3.1 + إصلاحات v3.4.0 (أولويات تقرير v3.3.1 + الباكتيست التقني) |
 | الاختبارات | **164/164 ناجحة، 0 فشل، 0 أخطاء** (18 فئة) |
-| CI الرسمي | Run `51888802835` **نجح** للالتزام `cb841bb` (3د42ث، يتضمن JNI/CMake الجديد) — ثم يُشغَّل CI جديد لإيداع رفع الإصدار — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835 |
-| APK الرسمي | قيد التحديث لإصدار 3.4.0 (19) — APK v3.3.1 السابق (106 MB، SHA-256 `a9e88a58…`) ما زال في مجلد العمل و`/sdcard/Download/` |
+| CI الرسمي | Run `51890458382` **نجح** للالتزام `36b0522` (وظيفة التدريب 10ث، وظيفة الأندرويد 6د14ث: 164 اختباراً + حارس Room + بناء APK بـ NDK/CMake/JNI الجديد) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51890458382 |
+| APK الرسمي | **v3.4.0 (19) جاهز** — 110,335,210 بايت (105.2 MiB) · SHA-256 `1cb07bc14d45ac306e55c0e06bb60cc81f9bd51969811706ac3687ff043a32de` · `libainucleus_jni.so` 62,048 بايت يتضمن `nativeGenerateStream` و`nativeRequestStop` · في مجلد العمل و`/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk` (APK v3.3.1 القديم ما زال متاحاً) |
 | الاختبار الحي | **لم يُنفَّذ على الجهاز** — يتوقف على اتصال ADB (غير متصل) |
 | التثبيت على الجهاز | **مثبّت فعلياً v3.3.1 (18)** — لم يُثبَّت 3.4.0 بعد (يحتاج تثبيتاً يدوياً من `/sdcard/Download/`) |
 | الاختبار العملي v3.3.1 | **مُنفَّذ من البداية مع تفعيل RAG (2026-12-26)** — التقرير الكامل: `docs/TEST_REPORT_v3.3.1.md`؛ أولوياته عُولجت في v3.4.0 (`docs/FIXES_v3.4.0.md`) |
 
-**ملاحظة عن الدفع:** دُفعت إيداعات v3.4.0 الستة واحداً تلو الآخر (دفعات صغيرة) إلى `origin/main`، ونجح CI للالتزام `cb841bb` (run `51888802835`)؛ ثم يُدفع إيداع رفع الإصدار 3.4.0/التوثيق ويُنتظر CI وAPK الرسمي.
+**ملاحظة عن الدفع:** دُفعت إيداعات v3.4.0 الستة واحداً تلو الآخر (دفعات صغيرة) إلى `origin/main`، ثم إيداع رفع الإصدار والتوثيق `36b0522`؛ نجح CI للالتزام `36b0522` (run `51890458382`) ونُزِّل APK الرسمي v3.4.0 (19) وتحقّق منه ووُضع في المسارين.
 
 ---
 
@@ -305,12 +305,12 @@ ai-nucleus-studio/  (جذر المستودع)
 
 ### 11.2 عملية CI النهائية
 - **v3.4.0 (كود قبل رفع الإصدار):** Run ID **51888802835** · الالتزام `cb841bb` · النتيجة **success** (وظيفة الأندرويد 3د42ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835 (يحوي JNI/CMake الجديد مع البث والإلغاء).
-- **v3.4.0 (رفع الإصدار + التوثيق):** يُسجَّل رقم التشغيل النهائي ونتيجة APK بعد الدفع.
+- **v3.4.0 (رفع الإصدار + التوثيق + APK الرسمي):** Run ID **51890458382** · الالتزام `36b0522` · النتيجة **success** — وظيفة التدريب 10ث (03:28:25→03:28:35)، وظيفة الأندرويد 6د14ث (03:28:25→03:34:39) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51890458382 — الـ artifact `ai-nucleus-studio-debug-apk` (40,788,957 بايت مضغوطاً) نُزِّل وتحقّق: `versionCode 19` / `versionName 3.4.0`، `libainucleus_jni.so` 62,048 بايت يتضمن `nativeRequestStop`/`nativeGenerateStream`.
 - **v3.3.1 (مرجعي):** Run ID **51865816574** · الالتزام `fc0fa29` · النتيجة **success** (5د 53ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574
 - **v3.3.0 (مرجعي):** Run ID: **51715061816** · Workflow: **CI** · الحدث: `push` إلى `main` · الالتزام: `17343caa9bda2f8667002061e5f11fbca3b5ea01` · النتيجة: **success**.
 - الوظائف:
   1. `Training assets & automation checks` ✓ — `validate_training_assets.py` + `py_compile` + **`verify_room_schema.py`**.
-  2. `Android unit tests & debug APK` ✓ (5م 48ث) — JDK 17 + SDK 34 + NDK 26.3.11579264 + CMake 3.22.1 → `:app:testDebugUnitTest` (140 اختباراً) → `:app:assembleDebug` (Kotlin + JNI/CMake) → رفع `unit-test-reports` و`ai-nucleus-studio-debug-apk`.
+  2. `Android unit tests & debug APK` ✓ (6م 14ث في v3.4.0) — JDK 17 + SDK 34 + NDK 26.3.11579264 + CMake 3.22.1 → `:app:testDebugUnitTest` (164 اختباراً في 18 فئة) → `:app:assembleDebug` (Kotlin + JNI/CMake) → رفع `unit-test-reports` و`ai-nucleus-studio-debug-apk`.
 - العمليات الوسيطة للالتزامات الخمسة الأولى أُلغيت (`cancelled`) تلقائياً بواسطة `concurrency: ci-${{ github.ref }}` (cancel-in-progress)؛ هذا سلوك متوقع.
 - تنبيهات غير حاجزة في CI: Node.js 20 deprecation للأكشنات (`actions/checkout@v4`, `setup-java@v4`, `setup-python@v5`, `upload-artifact@v4`) و`setup-java v4` deprecation — يمكن ترقيتها لاحقاً (تتطلب إذن المستخدم قبل تغيير أدوات/إصدارات؟ تغيير رقم إصدار الأكشن ليس تثبيت أداة محلية لكن يُفضل ذكره).
 
@@ -395,12 +395,12 @@ ai-nucleus-studio/  (جذر المستودع)
 
 ## 16) سجل الأدلة السريع
 
-- إيداعات v3.4.0 (الكود): `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → إيداع رفع الإصدار 3.4.0 (19) والتوثيق.
+- إيداعات v3.4.0 (الكود): `0fd2fa8` (RAG) → `45a5570` (inference/stream) → `1817c55` (backtest) → `24f7e29` (teacher/split) → `b7355a8` (UI) → `cb841bb` (dense toggle + test) → `36b0522 fix(version): bump to 3.4.0 and document RAG, streaming, technical backtest and teacher fixes` → إيداع توثيق CI/APK النهائي.
 - الاختبار العملي v3.3.1 (2026-12-26): `docs/TEST_REPORT_v3.3.1.md` — نسخة مثبّتة 3.3.1 (18)، RAG مفعّل، 12 مقطعاً مفهرساً، معلم متوافق مع OpenAI (192/200 متبقٍ)، اختبار الاستيعاب 33%، أهم المشكلات: RAG (قصّ 600 حرف/تقطيع 4000 حرف/استرجاع دلالي 0.65/تطبيع `وCHoCH`)، ضعف نموذج 0.5B، بطء 56–209 ثانية للرد، جودة أمثلة المعلم 0.50 ثابتة وval < 10.
 - إصلاحات v3.4.0: `docs/FIXES_v3.4.0.md` — تعالج الأولويات الست + الباكتيست التقني؛ RAG 480/60/600 و1400/3000 وBM25/اقتباس حرفي/ارتكاز 0.20؛ بث وإلغاء أصلي؛ معلم ببوابة جودة وتقسيم 10/10 عند ≥20؛ حالة معلم موحّدة وتخصص في البرومبتات.
 - إيداعات v3.3.1 (مرجعي): `4efa957`, `79b4c58`, `88f1f5c`, `4084e69`, `a5b7632`, `fc0fa29`.
-- CI: run `51888802835` success للالتزام `cb841bb` (3د42ث، JNI/CMake الجديد) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835؛ run `51865816574` success للالتزام `fc0fa29` (5د 53ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51865816574.
-- APK v3.4.0: يُحدَّث بعد نجاح CI النهائي وتنزيل الـ Artifact (المساران: مجلد العمل و`/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk`).
+- CI: run `51890458382` success للالتزام `36b0522` (التدريب 10ث، الأندرويد 6د14ث، JNI/CMake الجديد) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51890458382؛ run `51888802835` success للالتزام `cb841bb` (3د42ث) — https://github.com/aljradiaa-code/ai-nucleus-studio/actions/runs/51888802835؛ run `51865816574` success للالتزام `fc0fa29` (5د 53ث).
+- APK v3.4.0: `/data/user/0/ai.antigem/files/home/projects/ai-nucleus-studio/ai-nucleus-studio-v3.4.0-debug.apk` و`/sdcard/Download/ai-nucleus-studio-v3.4.0-debug.apk` — 110,335,210 بايت (105.2 MiB) — `versionName 3.4.0`, `versionCode 19` — SHA-256 `1cb07bc14d45ac306e55c0e06bb60cc81f9bd51969811706ac3687ff043a32de` — `lib/arm64-v8a/libainucleus_jni.so` 62,048 بايت يتضمن `nativeGenerateStream` و`nativeRequestStop` (`libllama.so`/`libggml.so`/`libomp.so`/`libc++_shared.so` موجودة).
 - APK v3.3.1 (مرجعي): `/sdcard/Download/ai-nucleus-studio-v3.3.1-debug.apk` — 106 MB — `versionName 3.3.1`, `versionCode 18` — SHA-256 `a9e88a588a3afb09521bed4e5e17c58cca9d89546e1b567554db53af0736c569`.
 - اختبارات محلية: **164/164** في 18 فئة (آخر تشغيل ناجح 2026-12-26).
 - حراس: `✓ حارس مخطط Room نجح: الإصدار 3، الترحيلات [(2, 3)]، العبارات 4`؛ `OK: training assets, synthetic dataset validation, automation self-test`.
